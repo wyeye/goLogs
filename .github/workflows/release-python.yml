@@ -77,5 +77,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release create "${GITHUB_REF_NAME}" dist/* \
+            -R "${{ github.repository }}" \
             --title "Python SDK ${GITHUB_REF_NAME#sdk/python/}" \
             --generate-notes
