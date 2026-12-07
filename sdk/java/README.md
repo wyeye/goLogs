@@ -60,47 +60,47 @@ Coordinates:
 <dependency>
   <groupId>io.github.wyeye</groupId>
   <artifactId>golog-core</artifactId>
-  <version>0.1.0-SNAPSHOT</version>
+  <version>0.1.0</version>
 </dependency>
 <dependency>
   <groupId>io.github.wyeye</groupId>
   <artifactId>golog-logback</artifactId>
-  <version>0.1.0-SNAPSHOT</version>
+  <version>0.1.0</version>
 </dependency>
 <!-- or, for Log4j2: -->
 <dependency>
   <groupId>io.github.wyeye</groupId>
   <artifactId>golog-log4j2</artifactId>
-  <version>0.1.0-SNAPSHOT</version>
+  <version>0.1.0</version>
 </dependency>
 <!-- or, for the legacy log4j 1.2 API (no backend switch): -->
 <dependency>
   <groupId>io.github.wyeye</groupId>
   <artifactId>golog-log4j1</artifactId>
-  <version>0.1.0-SNAPSHOT</version>
+  <version>0.1.0</version>
 </dependency>
 <!-- servlet filter for Spring Boot 2.x / javax.servlet containers: -->
 <dependency>
   <groupId>io.github.wyeye</groupId>
   <artifactId>golog-servlet-javax</artifactId>
-  <version>0.1.0-SNAPSHOT</version>
+  <version>0.1.0</version>
 </dependency>
 <!-- or for Spring Boot 3.x / jakarta.servlet containers: -->
 <dependency>
   <groupId>io.github.wyeye</groupId>
   <artifactId>golog-servlet-jakarta</artifactId>
-  <version>0.1.0-SNAPSHOT</version>
+  <version>0.1.0</version>
 </dependency>
 <!-- the Spring Boot starters (pick ONE, matching the Boot major version): -->
 <dependency>
   <groupId>io.github.wyeye</groupId>
   <artifactId>golog-spring-boot2-starter</artifactId>
-  <version>0.1.0-SNAPSHOT</version>
+  <version>0.1.0</version>
 </dependency>
 <dependency>
   <groupId>io.github.wyeye</groupId>
   <artifactId>golog-spring-boot3-starter</artifactId>
-  <version>0.1.0-SNAPSHOT</version>
+  <version>0.1.0</version>
 </dependency>
 ```
 
@@ -246,7 +246,7 @@ mirrored into `MDC` through a `ContextListener`. Notes specific to log4j 1.x:
 
 `golog-all` is a single artifact for both worlds:
 
-- **vendored deployments** copy `golog-all-0.1.0-SNAPSHOT.jar` into
+- **vendored deployments** copy `golog-all-0.1.0.jar` into
   `WEB-INF/lib` instead of `golog-core` + one appender jar (+ the filter);
 - **Maven projects** that are not Spring Boot (or Boot 1.x, which the starter
   does not support) declare exactly **one** dependency and get exactly one jar
@@ -258,7 +258,7 @@ mirrored into `MDC` through a `ContextListener`. Notes specific to log4j 1.x:
 <dependency>
   <groupId>io.github.wyeye</groupId>
   <artifactId>golog-all</artifactId>
-  <version>0.1.0-SNAPSHOT</version>
+  <version>0.1.0</version>
 </dependency>
 ```
 
@@ -271,7 +271,7 @@ appender in the application's own logging configuration, exactly like below.
 Build (`mvn -B verify` builds it as part of the reactor):
 
 ```
-sdk/java/golog-all/target/golog-all-0.1.0-SNAPSHOT.jar
+sdk/java/golog-all/target/golog-all-<version>.jar
 ```
 
 It contains `golog-core`, `golog-logback`, `golog-log4j2`, `golog-log4j1` and

@@ -10,8 +10,8 @@ adapters.  The core is **pure standard library** (`http.client`, `gzip`,
 - bounded queue with WARN+ reserve, batching, gzip, retry/backoff, fork safety
 
 One-page onboarding (key, env, lifecycle, verification, expectations):
-[docs/sdk-quickstart.md](../../docs/sdk-quickstart.md). Install from PyPI once
-published (`pip install golog-sdk`) or from the source tree (`pip install ./sdk/python`);
+[docs/sdk-quickstart.md](../../docs/sdk-quickstart.md). Install directly from
+PyPI (`pip install golog-sdk`) or from the source tree (`pip install ./sdk/python`);
 see [docs/release.md](../../docs/release.md) for the release pipeline.
 
 ## Quick start

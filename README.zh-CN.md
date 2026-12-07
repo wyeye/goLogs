@@ -3,10 +3,11 @@
 [English](README.md) | 简体中文
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![Go](https://img.shields.io/badge/Go-1.26%20(Server)%20%7C%201.23%2B%20(SDK)-00ADD8?logo=go&logoColor=white)](server/go.mod)
-[![Java](https://img.shields.io/badge/Java-8%20%2F%2017-ED8B00?logo=openjdk&logoColor=white)](sdk/java/README.md)
-[![Python](https://img.shields.io/badge/Python-3.8%2B-3776AB?logo=python&logoColor=white)](sdk/python/README.md)
-[![Web UI](https://img.shields.io/badge/Web%20UI-React%2018%20%2B%20Vite-61DAFB?logo=react&logoColor=black)](web/README.md)
+[![Release](https://img.shields.io/github/v/release/wyeye/goLogs?sort=semver)](https://github.com/wyeye/goLogs/releases/tag/v0.1.0)
+[![Go Reference](https://pkg.go.dev/badge/github.com/wyeye/goLogs/sdk/go.svg)](https://pkg.go.dev/github.com/wyeye/goLogs/sdk/go)
+[![Maven Central](https://img.shields.io/maven-central/v/io.github.wyeye/golog-core?label=Maven%20Central)](https://central.sonatype.com/namespace/io.github.wyeye)
+[![PyPI](https://img.shields.io/pypi/v/golog-sdk?label=PyPI)](https://pypi.org/project/golog-sdk/)
+[![Container](https://img.shields.io/badge/GHCR-amd64%20%7C%20arm64-2496ED?logo=docker&logoColor=white)](https://github.com/users/wyeye/packages/container/package/gologs)
 
 **goLogs** 是一个面向多语言业务系统（**Go / Java / Python**）的自托管日志与分布式追踪平台，涵盖 SDK 写入、Web UI 检索定位与跨服务追踪链。面向每日 **100 GB 原始日志**规模设计，**仅依赖 MySQL / GoldenDB + Redis + S3 兼容对象存储**，无需引入 Kafka、Elasticsearch 或 ClickHouse。
 
@@ -111,12 +112,12 @@ make e2e
 | **Python** | Python 3.8+，Flask、Django、FastAPI/Starlette、WSGI、`requests`/`httpx`/`aiohttp` | 纯标准库核心；`contextvars` 异步上下文；支持 `os.register_at_fork`（Gunicorn/Uvicorn） | [sdk/python/README.md](sdk/python/README.md) |
 | **OTLP** | 任意 OpenTelemetry SDK / Java Agent | 通过 `POST /v1/logs` 与 `POST /v1/traces` 零代码接入 | [docs/protocol.md](docs/protocol.md) |
 
-**公网安装坐标**（自动化发布流程见 [docs/release.md](docs/release.md)）：
+**快速安装（`v0.1.0` 已发布至公网仓库）**（自动发版说明见 [docs/release.md](docs/release.md)）：
 
-- **Go**：`go get github.com/wyeye/goLogs/sdk/go`（Gin 适配：`github.com/wyeye/goLogs/sdk/go/middleware/gin`）
-- **Java（Maven Central）**：`io.github.wyeye:golog-spring-boot3-starter` / `golog-spring-boot2-starter` / `golog-all`
+- **Go**：`go get github.com/wyeye/goLogs/sdk/go@v0.1.0`（Gin 适配：`go get github.com/wyeye/goLogs/sdk/go/middleware/gin@v0.1.0`）
+- **Java（Maven Central）**：`io.github.wyeye:golog-spring-boot3-starter:0.1.0` / `golog-spring-boot2-starter:0.1.0` / `golog-all:0.1.0`
 - **Python（PyPI）**：`pip install golog-sdk`（可选扩展：`[flask]`、`[django]`、`[fastapi]`、`[requests]`、`[httpx]`、`[aiohttp]`）
-- **容器镜像（GHCR）**：`ghcr.io/wyeye/gologs`
+- **容器镜像（GHCR，`linux/amd64` + `linux/arm64`）**：`docker pull ghcr.io/wyeye/gologs:0.1.0`
 
 业务接入一页纸请见 [docs/sdk-quickstart.md](docs/sdk-quickstart.md)。
 

@@ -3,10 +3,11 @@
 English | [简体中文](README.zh-CN.md)
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![Go](https://img.shields.io/badge/Go-1.26%20(Server)%20%7C%201.23%2B%20(SDK)-00ADD8?logo=go&logoColor=white)](server/go.mod)
-[![Java](https://img.shields.io/badge/Java-8%20%2F%2017-ED8B00?logo=openjdk&logoColor=white)](sdk/java/README.md)
-[![Python](https://img.shields.io/badge/Python-3.8%2B-3776AB?logo=python&logoColor=white)](sdk/python/README.md)
-[![Web UI](https://img.shields.io/badge/Web%20UI-React%2018%20%2B%20Vite-61DAFB?logo=react&logoColor=black)](web/README.md)
+[![Release](https://img.shields.io/github/v/release/wyeye/goLogs?sort=semver)](https://github.com/wyeye/goLogs/releases/tag/v0.1.0)
+[![Go Reference](https://pkg.go.dev/badge/github.com/wyeye/goLogs/sdk/go.svg)](https://pkg.go.dev/github.com/wyeye/goLogs/sdk/go)
+[![Maven Central](https://img.shields.io/maven-central/v/io.github.wyeye/golog-core?label=Maven%20Central)](https://central.sonatype.com/namespace/io.github.wyeye)
+[![PyPI](https://img.shields.io/pypi/v/golog-sdk?label=PyPI)](https://pypi.org/project/golog-sdk/)
+[![Container](https://img.shields.io/badge/GHCR-amd64%20%7C%20arm64-2496ED?logo=docker&logoColor=white)](https://github.com/users/wyeye/packages/container/package/gologs)
 
 **goLogs** is a self-hosted logging and distributed tracing platform for multi-language services (**Go**, **Java**, **Python**). It is engineered to handle ~100 GB/day of raw logs using only **MySQL / GoldenDB + Redis + S3-compatible object storage** — no Kafka, Elasticsearch, or ClickHouse required.
 
@@ -111,12 +112,12 @@ All SDKs share protocol **v1** ([docs/protocol.md](docs/protocol.md)) and are ve
 | **Python** | Python 3.8+, Flask, Django, FastAPI/Starlette, WSGI, `requests`, `httpx`, `aiohttp` | Pure stdlib core; `contextvars` async support; `os.register_at_fork` safe for Gunicorn/Uvicorn | [sdk/python/README.md](sdk/python/README.md) |
 | **OTLP** | Any OpenTelemetry SDK / Java Agent | Zero-code ingestion via `POST /v1/logs` and `POST /v1/traces` | [docs/protocol.md](docs/protocol.md) |
 
-**Public package coordinates** (automated release pipelines configured in [docs/release.md](docs/release.md)):
+**Quick Install (`v0.1.0` published on public registries)** (see [docs/release.md](docs/release.md) for release automation):
 
-- **Go**: `go get github.com/wyeye/goLogs/sdk/go` (and `github.com/wyeye/goLogs/sdk/go/middleware/gin`)
-- **Java (Maven Central)**: `io.github.wyeye:golog-spring-boot3-starter` / `golog-spring-boot2-starter` / `golog-all`
+- **Go**: `go get github.com/wyeye/goLogs/sdk/go@v0.1.0` (Gin middleware: `go get github.com/wyeye/goLogs/sdk/go/middleware/gin@v0.1.0`)
+- **Java (Maven Central)**: `io.github.wyeye:golog-spring-boot3-starter:0.1.0` / `golog-spring-boot2-starter:0.1.0` / `golog-all:0.1.0`
 - **Python (PyPI)**: `pip install golog-sdk` (optional extras: `[flask]`, `[django]`, `[fastapi]`, `[requests]`, `[httpx]`, `[aiohttp]`)
-- **Container Image (GHCR)**: `ghcr.io/wyeye/gologs`
+- **Container Image (GHCR, `linux/amd64` + `linux/arm64`)**: `docker pull ghcr.io/wyeye/gologs:0.1.0`
 
 See [docs/sdk-quickstart.md](docs/sdk-quickstart.md) for one-page onboarding.
 

@@ -33,7 +33,10 @@ golog-server --config /etc/golog/golog.yaml --roles compactor,retention
 
 ### 1.1 容器
 
+可直接拉取预构建的公开多架构镜像（支持 `linux/amd64` 与 `linux/arm64`），也可从源码自行构建：
+
 ```bash
+docker pull ghcr.io/wyeye/gologs:0.1.0                           # 公开多架构镜像（x86_64 / arm64）
 docker build -f deploy/Dockerfile -t golog-server:dev .          # make docker-image
 docker compose -f deploy/docker-compose.full.yml up -d --build   # 全套开发栈
 ```
