@@ -118,7 +118,7 @@ make e2e
 业务服务接入统一只需三步：
 
 1. **签发采集 Key**：在 Web 控制台管理页或通过上文 Admin API 创建应用并签发 Key（明文仅返回一次，用于上报鉴权与按应用限流/配额隔离）。
-2. **配置三项必填参数**：通过环境变量（推荐）或配置文件提供 `GOLOG_ENDPOINT`（Collector 基址，**不含** `/api/v1`）、`GOLOG_API_KEY`、`GOLOG_SERVICE`（控制台按服务名聚合；建议补充 `GOLOG_ENV`、`GOLOG_VERSION`）。
+2. **配置三项必填参数**：通过环境变量（推荐）或配置文件提供 `GOLOG_ENDPOINT`（Collector 基址，**不含** `/api/v1`）、`GOLOG_API_KEY`、`GOLOG_SERVICE`（控制台按服务名聚合；建议补充 `GOLOG_VERSION`；`GOLOG_ENV` 可选，目前仅存为实例元数据，控制台暂不展示或筛选）。
 3. **接入 SDK 或零代码 OTLP，并验证接通**：按语言引入原生 SDK（上报至 `/api/v1/ingest/logs` 与 `/api/v1/ingest/spans`）或直接挂载 OTel Agent（导出至 `/v1/logs` 与 `/v1/traces`）。启动后打印一条 `WARN`/`ERROR` 日志，秒级即可在控制台“服务”与“日志”页确认接通。
 
 **最小接入示例**：

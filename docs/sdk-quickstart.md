@@ -23,7 +23,7 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/
 | api_key | `GOLOG_API_KEY` | 第 1 步的 Key |
 | service | `GOLOG_SERVICE` | 服务名，1..128 字符 `[A-Za-z0-9._-]`；控制台按它聚合 |
 
-建议同时设置 `GOLOG_ENV` / `GOLOG_VERSION`（部署标签）。Spring Boot 用 `golog.endpoint` / `golog.api-key` / `golog.service`，环境变量同样生效；缺 endpoint 时 starter **不启用**（不会报错，容易误以为接通）。
+建议同时设置 `GOLOG_VERSION`（发布版本，会出现在服务的实例列表里）。`GOLOG_ENV` 可选：目前服务端只把它存进服务实例元数据，控制台和查询接口**暂不展示、也不能按它筛选**；要区分环境，请用不同的 `service` 名，或为各环境单独创建应用/Key。Spring Boot 用 `golog.endpoint` / `golog.api-key` / `golog.service`，环境变量同样生效；缺 endpoint 时 starter **不启用**（不会报错，容易误以为接通）。
 
 ## 3. 依赖与最小代码
 
@@ -118,7 +118,7 @@ golog:
   endpoint: ${GOLOG_ENDPOINT}          # 必填；缺失时 starter 静默不启用
   api-key: ${GOLOG_API_KEY}
   service: order-svc                   # 缺省取 spring.application.name
-  env: prod                            # 缺省取第一个 active profile
+  version: 1.4.2                       # 可选；缺省取 BuildProperties.version
 ```
 
 #### B. Spring Boot 3.x

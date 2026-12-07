@@ -118,7 +118,7 @@ Application (Logging Framework / HTTP Middleware / OTLP Agent)
 Onboarding any service takes three steps:
 
 1. **Issue an Ingest Key**: Create an application and key in the Web Console Admin tab or via the Admin API above (plaintext is returned once; used for `Authorization: Bearer` auth and per-app rate/quota isolation).
-2. **Set 3 Required Variables**: Provide `GOLOG_ENDPOINT` (Collector base URL, **without** `/api/v1`), `GOLOG_API_KEY`, and `GOLOG_SERVICE` (console aggregation key; optionally `GOLOG_ENV`, `GOLOG_VERSION`) via environment variables or app config.
+2. **Set 3 Required Variables**: Provide `GOLOG_ENDPOINT` (Collector base URL, **without** `/api/v1`), `GOLOG_API_KEY`, and `GOLOG_SERVICE` (console aggregation key; `GOLOG_VERSION` is recommended; `GOLOG_ENV` is optional and currently only stored as instance metadata, not shown or filterable in the console) via environment variables or app config.
 3. **Wire an SDK or Zero-Code OTLP, then Verify**: Add a native SDK (shipping to `/api/v1/ingest/logs` and `/api/v1/ingest/spans`) or attach an OTel Agent (exporting to `/v1/logs` and `/v1/traces`). Emit a `WARN`/`ERROR` log and confirm it appears within seconds in the Services & Logs views.
 
 **Minimal Integration Snippets**:
