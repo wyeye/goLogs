@@ -3,6 +3,7 @@ package scope
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"testing"
 
@@ -226,10 +227,18 @@ func TestTracesListScope(t *testing.T) {
 	base := &fakeTraces{}
 	d := NewTraces(base, &fakeResolver{allowed: set("svc-a", "svc-b")}, slog.New(slog.DiscardHandler))
 
+	// Without a service filter the scope becomes the root-span filter, not an
+	// involved_service filter: the root must be in scope.
 	_, err := d.List(scopedCtx(), queryapp.ListTracesRequest{Range: rng})
 	require.NoError(t, err)
-	require.Equal(t, []string{"svc-a", "svc-b"}, base.lastList.InvolvedServices)
-	require.Empty(t, base.lastList.Services)
+	require.Equal(t, []string{"svc-a", "svc-b"}, base.lastList.Services)
+	require.Empty(t, base.lastList.InvolvedServices)
+
+	// An explicit involved_service is validated but never injected implicitly.
+	_, err = d.List(scopedCtx(), queryapp.ListTracesRequest{Range: rng, InvolvedServices: []string{"svc-a"}})
+	require.NoError(t, err)
+	require.Equal(t, []string{"svc-a", "svc-b"}, base.lastList.Services, "the scope still filters the root span")
+	require.Equal(t, []string{"svc-a"}, base.lastList.InvolvedServices)
 
 	_, err = d.List(scopedCtx(), queryapp.ListTracesRequest{Range: rng, Services: []string{"svc-z"}})
 	var forbidden *ForbiddenServiceError
@@ -240,6 +249,122 @@ func TestTracesListScope(t *testing.T) {
 
 	_, err = d.List(scopedCtx(), queryapp.ListTracesRequest{Range: rng, Services: []string{"svc-a"}, InvolvedServices: []string{"svc-b"}})
 	require.NoError(t, err)
+	require.Equal(t, []string{"svc-a"}, base.lastList.Services)
+	require.Equal(t, []string{"svc-b"}, base.lastList.InvolvedServices)
+}
+
+func TestTracesListRequiresServiceAboveLimit(t *testing.T) {
+	many := make([]string, 0, 11)
+	for _, n := range []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"} {
+		many = append(many, "svc-"+n)
+	}
+	base := &fakeTraces{}
+	d := NewTraces(base, &fakeResolver{allowed: set(many...)}, slog.New(slog.DiscardHandler))
+	_, err := d.List(scopedCtx(), queryapp.ListTracesRequest{Range: rng})
+	var need *ServiceRequiredError
+	require.ErrorAs(t, err, &need)
+	require.Len(t, need.Services, 11)
+	require.Zero(t, base.listCalls)
+
+	// An explicit in-scope service is accepted.
+	_, err = d.List(scopedCtx(), queryapp.ListTracesRequest{Range: rng, Services: []string{"svc-a"}})
+	require.NoError(t, err)
+	require.Equal(t, 1, base.listCalls)
+}
+
+func TestTracesListEmptyScopeIsForbidden(t *testing.T) {
+	d := NewTraces(&fakeTraces{}, &fakeResolver{allowed: set()}, slog.New(slog.DiscardHandler))
+	_, err := d.List(scopedCtx(), queryapp.ListTracesRequest{Range: rng})
+	var forbidden *ForbiddenServiceError
+	require.ErrorAs(t, err, &forbidden)
+	require.Empty(t, forbidden.Services)
+}
+
+// listItem builds one list item with the additive aggregates present.
+func listItem(traceID, root string, services ...string) queryapp.TraceSummaryDTO {
+	spanCount, errorCount := len(services), 1
+	listed := append([]string(nil), services...)
+	return queryapp.TraceSummaryDTO{
+		TraceID: traceID, RootService: root, RootName: "GET /" + traceID, StartUS: 1, DurationUS: 2,
+		Status: "OK", SpanCount: &spanCount, Services: &listed, ErrorCount: &errorCount,
+	}
+}
+
+func TestTracesListRedactsItemAggregates(t *testing.T) {
+	base := &fakeTraces{listResp: queryapp.TraceListResponse{
+		Items: []queryapp.TraceSummaryDTO{
+			// Pure in-scope trace: everything stays.
+			listItem("a1", "svc-a", "svc-a"),
+			// Root in scope, downstream span out of scope: services filtered and
+			// both aggregates omitted (they count the out-of-scope span).
+			listItem("a2", "svc-a", "svc-a", "svc-z"),
+			// Defensive: a root outside the scope never reaches the response.
+			listItem("z1", "svc-z", "svc-z"),
+		},
+	}}
+	d := NewTraces(base, &fakeResolver{allowed: set("svc-a")}, slog.New(slog.DiscardHandler))
+	resp, err := d.List(scopedCtx(), queryapp.ListTracesRequest{Range: rng})
+	require.NoError(t, err)
+	require.Len(t, resp.Items, 2, "an out-of-scope root is dropped")
+
+	keep := resp.Items[0]
+	require.Equal(t, "a1", keep.TraceID)
+	require.Equal(t, []string{"svc-a"}, *keep.Services)
+	require.NotNil(t, keep.SpanCount, "an untouched aggregate stays")
+	require.NotNil(t, keep.ErrorCount)
+
+	redacted := resp.Items[1]
+	require.Equal(t, "a2", redacted.TraceID)
+	require.Equal(t, []string{"svc-a"}, *redacted.Services)
+	require.Nil(t, redacted.SpanCount, "span_count covers the out-of-scope span, so it is omitted")
+	require.Nil(t, redacted.ErrorCount)
+	require.Equal(t, "svc-a", redacted.RootService)
+
+	// Items without the additive aggregate stay bare (nothing to filter).
+	bare := &fakeTraces{listResp: queryapp.TraceListResponse{
+		Items: []queryapp.TraceSummaryDTO{{TraceID: "a3", RootService: "svc-a"}},
+	}}
+	d = NewTraces(bare, &fakeResolver{allowed: set("svc-a")}, slog.New(slog.DiscardHandler))
+	resp, err = d.List(scopedCtx(), queryapp.ListTracesRequest{Range: rng})
+	require.NoError(t, err)
+	require.Nil(t, resp.Items[0].Services)
+	require.Nil(t, resp.Items[0].SpanCount)
+
+	// The listed services are capped at MaxTraceListedServices, so a full list
+	// may hide an out-of-scope service: the aggregates are unverifiable and are
+	// omitted too.
+	capped := make([]string, 0, queryapp.MaxTraceListedServices)
+	for i := 0; i < queryapp.MaxTraceListedServices; i++ {
+		capped = append(capped, fmt.Sprintf("svc-%02d", i))
+	}
+	cappedBroad := &fakeTraces{listResp: queryapp.TraceListResponse{
+		Items: []queryapp.TraceSummaryDTO{listItem("a4", "svc-00", capped...)},
+	}}
+	d = NewTraces(cappedBroad, &fakeResolver{allowed: set(capped...)}, slog.New(slog.DiscardHandler))
+	resp, err = d.List(scopedCtx(), queryapp.ListTracesRequest{Range: rng, Services: []string{"svc-00"}})
+	require.NoError(t, err)
+	require.Len(t, *resp.Items[0].Services, queryapp.MaxTraceListedServices)
+	require.Nil(t, resp.Items[0].SpanCount)
+	require.Nil(t, resp.Items[0].ErrorCount)
+}
+
+func TestTracesListPassThroughForUnrestrictedPrincipal(t *testing.T) {
+	base := &fakeTraces{listResp: queryapp.TraceListResponse{Items: []queryapp.TraceSummaryDTO{
+		{TraceID: "z1", RootService: "svc-z"},
+	}}}
+	d := NewTraces(base, &fakeResolver{allowed: set("svc-a")}, slog.New(slog.DiscardHandler))
+
+	// No principal (the Web UI) and an all=true token both pass through with
+	// the response untouched.
+	for _, ctx := range []context.Context{
+		context.Background(),
+		WithPrincipal(context.Background(), Principal{Name: "root", Apps: []string{"*"}}),
+	} {
+		resp, err := d.List(ctx, queryapp.ListTracesRequest{Range: rng, Services: []string{"svc-z"}})
+		require.NoError(t, err)
+		require.Equal(t, []string{"svc-z"}, base.lastList.Services)
+		require.Equal(t, "z1", resp.Items[0].TraceID, "no root filter and no redaction")
+	}
 }
 
 func TestTracesDetailRedacts(t *testing.T) {
@@ -344,11 +469,13 @@ func TestCatalogStatsOverview(t *testing.T) {
 	var forbidden *ForbiddenServiceError
 	require.ErrorAs(t, err, &forbidden)
 
-	// Empty scope asks for an impossible service and gets an empty series.
+	// Empty scope asks for an impossible service and gets an empty series; the
+	// internal sentinel is not echoed back.
 	empty := NewCatalog(base, &fakeResolver{allowed: set()}, slog.New(slog.DiscardHandler))
 	resp, err = empty.StatsOverview(scopedCtx(), rng, "", "1h")
 	require.NoError(t, err)
 	require.Empty(t, resp.Series)
+	require.Nil(t, resp.Service)
 }
 
 func TestCatalogStatsOverviewTooManyServices(t *testing.T) {

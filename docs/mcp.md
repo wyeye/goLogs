@@ -130,7 +130,7 @@ query:
 | 工具 | 规则 |
 |---|---|
 | `search_logs` | 带 `service`：逐个校验，越权返回 `403 FORBIDDEN_SERVICE`（`details.services` 列出可用服务，≤50）；不带：以允许集合作为过滤；允许集合 >10（`MaxQueryServices`）且未指定 `service` 时返回 `400 INVALID_PARAM`（`details.required=["service"]` 并列出可用服务） |
-| `search_traces` | `service`/`involved_service` 同样逐个校验；两者都不带时以允许集合注入 `involved_service`；集合 >10 且无过滤参数时同上要求指定 `service` |
+| `search_traces` | `service`/`involved_service` 同样逐个校验；不带 `service` 时以允许集合作为**根 span 的 `service` 过滤**（只列出根在范围内的链路）；列表项的 `services` 裁到集合内，裁掉了范围外服务（或已到 20 个上限）时 `span_count`/`error_count` 一并省略；集合 >10 且无 `service` 时同上要求指定 `service` |
 | `get_log` / `get_log_context` | 取回记录后若其 service 不在集合内 → `404 NOT_FOUND`（不泄露存在性）；`get_log_context` 在 `scope=trace` 时会丢弃范围外服务的邻居记录 |
 | `get_trace` | 去掉集合外服务的 span 并按剩余 span 重算 `services`/`span_count`/`service_stats`/`edges`/`unreported_calls` 等，附加 `redacted_spans: N`；全部被去掉 → `404 NOT_FOUND` |
 | `list_services` | 只返回集合内服务 |
@@ -186,6 +186,11 @@ claude mcp add --transport http golog https://golog.example.com/mcp \
 - `stats_overview` 不带 `service` 时的范围内聚合最多对 50 个服务逐服务查询后求和；超过 50 个
   服务需指定 `service`。
 - 同名服务跨多个 app 时无法区分：范围是这些 app 的并集（启动/首次解析时打印 WARN），不会阻断请求。
+- `search_traces` 的范围语义是“**根 span 在范围内**”：受限令牌只列出根 span 属于范围内服务的链路。
+  根在范围外、仅下游经过范围内服务的链路不会出现在列表中（`involved_service` 只是在根过滤之上再收窄）；
+  但已知 `trace_id` 时仍可 `get_trace`，响应会被脱敏。列表项的 `services` 会裁到集合内；一旦裁掉了
+  范围外服务（或 `services` 已达 20 个上限、无法判断是否还含范围外服务），该链路的聚合含无法读取的
+  span，因而 `span_count`/`error_count` 一并省略（与页面“聚合缺失”时省略同样两个字段的语义一致）。
 - `get_trace` 打码后 `depth`/`offset_us` 仍相对原始 trace 起点；若根 span 本身在范围外，响应从最早的
   剩余 span 开始，并置 `incomplete:true`、`redacted_spans>0`。
 - 结果字节上限只裁剪列表尾部；单条记录（`get_log`）或单条链路对象超过上限时保留完整内容，仅附加

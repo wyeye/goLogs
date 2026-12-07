@@ -221,13 +221,16 @@ func (h *Handler) searchTracesTool() *tool {
 		name: "search_traces",
 		description: "List traces by their root span over [from,to) (mirrors GET /api/v1/traces): hot span tables " +
 			"only (sampled or erroneous traces), window at most 7d. span_count/services/error_count are present for " +
-			"the current page when the hot tables can aggregate them. Page with next_cursor plus the same filters.",
+			"the current page when the hot tables can aggregate them. A token with a limited scope only lists " +
+			"traces whose root span is in scope, and cuts services to the scope (omitting span_count/error_count " +
+			"when an out-of-scope span was removed). Page with next_cursor plus the same filters.",
 		schema: objectSchema(map[string]any{
 			"from":    timeProp("Window start (inclusive): RFC3339 with offset or epoch milliseconds."),
 			"to":      timeProp("Window end (exclusive): RFC3339 with offset or epoch milliseconds."),
 			"service": arrayProp("Root-span service names (OR, max 10).", 10),
 			"involved_service": arrayProp("Keep traces with at least one span of any listed service in the "+
-				"window (OR, max 10; ANDed with service). Without either filter the token scope is used.", 10),
+				"window (OR, max 10; ANDed with service). Without service the token scope is used as the "+
+				"root-span filter.", 10),
 			"name":            stringProp("Root span name prefix."),
 			"status":          enumProp("Root span status.", "ERROR", "OK", "UNSET"),
 			"min_duration_ms": intProp("Minimum root duration in milliseconds.", 0, 86_400_000),

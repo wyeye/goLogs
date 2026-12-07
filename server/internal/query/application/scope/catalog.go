@@ -112,8 +112,13 @@ func (d *Catalog) StatsOverview(ctx context.Context, rng kernel.TimeRange, servi
 	switch len(names) {
 	case 0:
 		// No service in scope: an impossible service name yields the empty
-		// series with the page's window/warnings/idle semantics.
-		return d.base.StatsOverview(ctx, rng, emptyScopeService, step)
+		// series with the page's window/warnings/idle semantics. The sentinel is
+		// internal, so it is never echoed back as the response's service.
+		resp, err := d.base.StatsOverview(ctx, rng, emptyScopeService, step)
+		if err == nil {
+			resp.Service = nil
+		}
+		return resp, err
 	case 1:
 		return d.base.StatsOverview(ctx, rng, names[0], step)
 	}

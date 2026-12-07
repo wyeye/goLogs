@@ -32,10 +32,16 @@ func NewTraces(base TracesAPI, resolver ServiceScope, logger *slog.Logger) *Trac
 
 // List implements GET /traces with the token scope (docs/mcp.md §4):
 //
-//   - an explicit service/involved_service list is validated element by element;
-//   - without either filter the allowed set is injected as involved_service, so
-//     the list keeps the traces that pass through the readable services;
-//   - a scope larger than MaxQueryServices requires an explicit filter.
+//   - an explicit service/involved_service list is validated element by element
+//     (an out-of-scope name answers 403 FORBIDDEN_SERVICE);
+//   - without a service filter the allowed set is used as the root-span service
+//     filter, so a scoped token only lists traces whose root span is in scope;
+//   - an explicit involved_service list is never widened into an implicit one;
+//   - the response is redacted: services is cut to the allowed set and
+//     span_count/error_count are omitted when that removes a service or the
+//     listed services reached MaxTraceListedServices (the aggregates of a
+//     partly out-of-scope trace cannot be recomputed);
+//   - a scope larger than MaxTraceServices requires an explicit service.
 func (d *Traces) List(ctx context.Context, req queryapp.ListTracesRequest) (queryapp.TraceListResponse, error) {
 	allowed, all, err := scopeOf(ctx, d.resolver)
 	if err != nil {
@@ -54,7 +60,7 @@ func (d *Traces) List(ctx context.Context, req queryapp.ListTracesRequest) (quer
 			return queryapp.TraceListResponse{}, &ForbiddenServiceError{Requested: bad, Services: available(allowed)}
 		}
 	}
-	if len(req.Services) == 0 && len(req.InvolvedServices) == 0 {
+	if len(req.Services) == 0 {
 		names := sortedNames(allowed)
 		if len(names) == 0 {
 			return queryapp.TraceListResponse{}, &ForbiddenServiceError{}
@@ -62,9 +68,52 @@ func (d *Traces) List(ctx context.Context, req queryapp.ListTracesRequest) (quer
 		if len(names) > queryapp.MaxTraceServices {
 			return queryapp.TraceListResponse{}, &ServiceRequiredError{Services: names}
 		}
-		req.InvolvedServices = names
+		req.Services = names
 	}
-	return d.base.List(ctx, req)
+	resp, err := d.base.List(ctx, req)
+	if err != nil {
+		return resp, err
+	}
+	return RedactTraceList(resp, allowed), nil
+}
+
+// RedactTraceList filters one trace list page to the token scope: it keeps only
+// the traces whose root span is in allowed (the request filter already
+// guarantees it; the check keeps the response fail-closed), cuts every item's
+// services list to the allowed names and omits span_count/error_count of items
+// whose aggregate may cover an out-of-scope span.
+func RedactTraceList(in queryapp.TraceListResponse, allowed map[string]struct{}) queryapp.TraceListResponse {
+	if len(in.Items) == 0 {
+		return in
+	}
+	items := make([]queryapp.TraceSummaryDTO, 0, len(in.Items))
+	for _, item := range in.Items {
+		if !inSet(allowed, item.RootService) {
+			// Defensive: never expose the root span of an out-of-scope service.
+			continue
+		}
+		if item.Services != nil {
+			listed := *item.Services
+			kept := make([]string, 0, len(listed))
+			for _, name := range listed {
+				if inSet(allowed, name) {
+					kept = append(kept, name)
+				}
+			}
+			// A filtered name proves the trace has out-of-scope spans. Reaching
+			// MaxTraceListedServices means the list may have been truncated, so
+			// the aggregates cannot be verified either. In both cases
+			// span_count/error_count count spans of unreadable services, so they
+			// are omitted rather than understated.
+			if len(kept) != len(listed) || len(listed) >= queryapp.MaxTraceListedServices {
+				item.SpanCount, item.ErrorCount = nil, nil
+				item.Services = &kept
+			}
+		}
+		items = append(items, item)
+	}
+	in.Items = items
+	return in
 }
 
 // Detail implements GET /traces/{trace_id}: spans of out-of-scope services are
