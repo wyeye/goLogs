@@ -1,0 +1,14 @@
+{
+  "service": "order-svc",
+  "items": [
+    {
+      "name": "order-svc-1e54-0f09c",
+      "host": "node-45",
+      "version": "1.3.7",
+      "lang": "java",
+      "sdk": "golog-java/0.1.0",
+      "last_seen_us": 1796443513204608,
+      "log_count": 3940
+    }
+  ]
+}

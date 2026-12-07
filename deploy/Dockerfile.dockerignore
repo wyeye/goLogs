@@ -1,0 +1,13 @@
+# Build-context filter for deploy/Dockerfile (BuildKit honours
+# <Dockerfile>.dockerignore).
+**/.git
+**/node_modules
+**/__pycache__
+**/.venv
+sdk/java/**/target
+sdk/python/dist
+bin
+server/bin
+web/dist
+# The UI is built inside the image; a local build output must not be shipped.
+server/web/dist/assets

@@ -1,0 +1,12 @@
+{
+  "error": {
+    "code": "TIME_RANGE_REQUIRED",
+    "message": "from and to are required for every data query",
+    "details": {
+      "required": [
+        "from",
+        "to"
+      ]
+    }
+  }
+}

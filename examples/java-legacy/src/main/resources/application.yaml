@@ -1,0 +1,29 @@
+# java-legacy: Spring Boot 2.7 / Java 8, instrumented with
+# golog-spring-boot2-starter (docs/examples.md).
+server:
+  port: ${SERVER_PORT:8084}
+  shutdown: graceful
+
+spring:
+  application:
+    name: java-legacy
+
+# GOLOG_ENDPOINT binds to golog.endpoint through Boot's relaxed binding; the API
+# key needs the placeholder because the property name contains a dash.
+golog:
+  api-key: ${GOLOG_API_KEY:}
+  service: java-legacy
+  env: ${GOLOG_ENV:dev}
+  version: 1.0.0
+  capture-caller: always
+  flush-interval: 500ms
+  appender:
+    enabled: false
+
+gateway:
+  url: ${GATEWAY_URL:http://127.0.0.1:8083}
+  timeout-ms: 3000
+
+logging:
+  level:
+    root: INFO

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Test configuration for GologAppender: loaded explicitly by the tests through
+  JoranConfigurator (not auto-discovered). The endpoint comes from the
+  golog.endpoint system property set by the test.
+-->
+<configuration>
+  <appender name="GOLOG" class="cn.wyeye.golog.logback.GologAppender">
+    <endpoint>${golog.endpoint}</endpoint>
+    <apiKey>logback-test-key</apiKey>
+    <service>logback-test</service>
+    <instance>pod-1</instance>
+    <env>test</env>
+    <version>9.9.9</version>
+    <minLevel>DEBUG</minLevel>
+    <queueSize>1000</queueSize>
+    <batchMaxRecords>10</batchMaxRecords>
+    <flushIntervalMillis>10</flushIntervalMillis>
+    <captureCaller>always</captureCaller>
+    <maskKeys>password,secret</maskKeys>
+    <traceSampleRatio>1.0</traceSampleRatio>
+  </appender>
+
+  <root level="TRACE">
+    <appender-ref ref="GOLOG"/>
+  </root>
+</configuration>

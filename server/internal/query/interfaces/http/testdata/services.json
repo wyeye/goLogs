@@ -1,0 +1,21 @@
+{
+  "items": [
+    {
+      "name": "order-svc",
+      "log_count": 33103,
+      "error_count": 1758,
+      "warn_count": 3769,
+      "last_seen_us": 1796443879153000,
+      "instance_count": 3,
+      "langs": [
+        "java"
+      ]
+    }
+  ],
+  "window": {
+    "from_us": 1796422290405000,
+    "to_us": 1796443890405000,
+    "clamped": false
+  },
+  "warnings": []
+}

@@ -1,0 +1,35 @@
+# java-gateway: Spring Boot 3.2.5 / JDK 17, instrumented with
+# golog-spring-boot3-starter (docs/examples.md).
+server:
+  port: ${SERVER_PORT:8083}
+  shutdown: graceful
+
+spring:
+  application:
+    name: java-gateway
+
+# The goLogs options (docs/sdk-design.md §1.2). The starter only activates when
+# golog.endpoint is set; the environment variable GOLOG_ENDPOINT binds to
+# golog.endpoint through Boot's relaxed binding, so it is NOT repeated here
+# (an empty placeholder would count as "configured"). API keys contain a dash,
+# which relaxed binding cannot map from GOLOG_API_KEY, hence the placeholder.
+golog:
+  api-key: ${GOLOG_API_KEY:}
+  service: java-gateway
+  env: ${GOLOG_ENV:dev}
+  version: 1.0.0
+  # Caller (file:line) for every level, like the Go and Python examples.
+  capture-caller: always
+  flush-interval: 500ms
+  # The appender is declared in logback-spring.xml (earliest log statements
+  # included), so the starter must not attach a second one.
+  appender:
+    enabled: false
+
+inventory:
+  url: ${INVENTORY_URL:http://127.0.0.1:8081}
+  timeout-ms: 3000
+
+logging:
+  level:
+    root: INFO

@@ -1,0 +1,31 @@
+# build outputs
+/server/bin/
+# single-main-package modules that `go build ./...` would otherwise write into the tree
+examples/go-inventory/go-inventory
+scripts/e2e/harness/harness
+/server/web/dist/*
+!/server/web/dist/index.html
+/web/node_modules/
+/web/dist/
+*.test
+*.out
+# java
+target/
+*.class
+dependency-reduced-pom.xml
+# python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+*.egg-info/
+# editors / local
+.idea/
+.vscode/
+.DS_Store
+# orchestration scratch (task briefs, reports)
+/.orchestration/
+/bin/
+/server/golog-server
+/server/golog-ddl
+/server/golog-loadgen

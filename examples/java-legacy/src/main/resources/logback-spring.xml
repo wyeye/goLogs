@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  java-legacy logging: console + goLogs (golog-logback 1.2.x, the Boot 2.7
+  baseline). The appender mirrors trace ids into MDC, so %X{trace_id} works;
+  golog.appender.enabled=false in application.yaml avoids a second appender.
+-->
+<configuration>
+  <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder>
+      <pattern>%d{HH:mm:ss.SSS} %-5level [%X{trace_id:-}] %logger{36} - %msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <appender name="GOLOG" class="cn.wyeye.golog.logback.GologAppender">
+    <endpoint>${GOLOG_ENDPOINT:-}</endpoint>
+    <apiKey>${GOLOG_API_KEY:-}</apiKey>
+    <service>java-legacy</service>
+    <env>${GOLOG_ENV:-dev}</env>
+    <version>1.0.0</version>
+    <minLevel>INFO</minLevel>
+    <captureCaller>always</captureCaller>
+    <flushInterval>500ms</flushInterval>
+  </appender>
+
+  <root level="INFO">
+    <appender-ref ref="CONSOLE"/>
+    <appender-ref ref="GOLOG"/>
+  </root>
+</configuration>

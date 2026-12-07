@@ -1,0 +1,137 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go-unit:
+    name: Go (build, vet, depcheck, unit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache-dependency-path: |
+            server/go.sum
+            sdk/go/middleware/gin/go.sum
+            scripts/e2e/harness/go.sum
+      - name: Build, vet all modules, and check DDD dependencies
+        run: |
+          make build
+          make vet-all
+          make depcheck
+      - name: Run Go unit tests (race)
+        run: |
+          (cd server && go test -race ./...)
+          (cd sdk/go && go test -race ./...)
+          (cd sdk/go/middleware/gin && go test -race ./...)
+
+  go-integration:
+    name: Go server integration (MySQL + Redis + S3 mock)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache-dependency-path: server/go.sum
+      - name: Start dev infrastructure (MySQL 8 READ-COMMITTED, Redis 7, S3 mock)
+        run: |
+          make infra-up
+          docker compose -f deploy/docker-compose.yml ps
+          for i in $(seq 1 40); do
+            if docker compose -f deploy/docker-compose.yml exec -T mysql mysqladmin ping -h 127.0.0.1 -uroot -pgolog --silent \
+              && docker compose -f deploy/docker-compose.yml exec -T redis redis-cli ping | grep -q PONG; then
+              break
+            fi
+            sleep 2
+          done
+      - name: Run server integration tests (race)
+        run: |
+          source deploy/test.env
+          cd server && go test -race ./...
+      - name: Tear down dev infrastructure
+        if: always()
+        run: make infra-down
+
+  web:
+    name: Web UI (lint, build, test)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+      - run: npm test -- --run
+
+  java-jdk17:
+    name: Java SDK (JDK 17 verify + release packaging)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sdk/java
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+      - name: Verify all modules (sources + javadoc, skip GPG)
+        run: mvn -B -Prelease -Dgpg.skip=true verify
+
+  java-jdk8:
+    name: Java SDK (JDK 8 runtime tests)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sdk/java
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "8"
+          cache: maven
+      - name: Test Java 8 target modules
+        run: >-
+          mvn -B test
+          -pl golog-core,golog-logback,golog-log4j2,golog-log4j1,golog-servlet-javax,golog-spring-boot2-starter
+      - name: Test log4j 1.2.11 compatibility
+        run: mvn -B test -pl golog-log4j1 -am -Dlog4j1.version=1.2.11
+
+  python:
+    name: Python SDK (${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.12", "3.13"]
+    defaults:
+      run:
+        working-directory: sdk/python
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: |
+          python -m pip install --upgrade pip
+          pip install -e '.[test]'
+          pytest -q

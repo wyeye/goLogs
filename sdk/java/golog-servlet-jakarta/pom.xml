@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>cn.wyeye.golog</groupId>
+    <artifactId>golog-parent</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+  </parent>
+
+  <artifactId>golog-servlet-jakarta</artifactId>
+  <packaging>jar</packaging>
+  <name>goLogs Java SDK - servlet filter (jakarta.servlet, Java 17)</name>
+  <description>
+    jakarta.servlet flavour of the goLogs servlet filter (Tomcat 10.1+/Jakarta EE 10,
+    Spring Boot 3.x). The sources are generated from golog-servlet-javax by
+    generate-from-javax.sh; behaviour is identical.
+  </description>
+
+  <properties>
+    <!-- Jakarta EE 10 containers require JDK 17+. -->
+    <java.release>17</java.release>
+    <maven.compiler.release>17</maven.compiler.release>
+    <maven.compiler.source>17</maven.compiler.source>
+    <maven.compiler.target>17</maven.compiler.target>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>cn.wyeye.golog</groupId>
+      <artifactId>golog-core</artifactId>
+    </dependency>
+
+    <dependency>
+      <groupId>jakarta.servlet</groupId>
+      <artifactId>jakarta.servlet-api</artifactId>
+      <scope>provided</scope>
+    </dependency>
+
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>cn.wyeye.golog</groupId>
+      <artifactId>golog-core</artifactId>
+      <version>${project.version}</version>
+      <type>test-jar</type>
+      <scope>test</scope>
+    </dependency>
+    <!-- spring-test 6.x uses jakarta.servlet and mocks the same API. -->
+    <dependency>
+      <groupId>org.springframework</groupId>
+      <artifactId>spring-test</artifactId>
+      <version>${spring6.version}</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.tomcat.embed</groupId>
+      <artifactId>tomcat-embed-core</artifactId>
+      <version>${tomcat10.version}</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>ch.qos.logback</groupId>
+      <artifactId>logback-classic</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>cn.wyeye.golog</groupId>
+      <artifactId>golog-logback</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+</project>

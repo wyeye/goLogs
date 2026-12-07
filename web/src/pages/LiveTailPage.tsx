@@ -1,0 +1,202 @@
+import { useMemo, useState } from 'react';
+import type { Level } from '../api/types';
+import { useServices } from '../api/hooks';
+import { LEVELS } from '../api/params';
+import { useAuth } from '../app/AuthProvider';
+import { ActionButton, Field, SelectField } from '../components/Form';
+import { LevelChip } from '../components/LevelChip';
+import { MultiSelect } from '../components/MultiSelect';
+import { EmptyState } from '../components/States';
+import { t } from '../i18n';
+import { DEFAULT_MAX_ROWS, useLogStream, type LogStreamParams } from '../lib/useLogStream';
+import { formatLocalTime, formatUtcTime } from '../lib/time';
+
+const EMPTY_PARAMS: LogStreamParams = { services: [], level_min: 'INFO' };
+
+const STATUS_KEYS: Record<string, string> = {
+  idle: 'Not subscribed',
+  connecting: 'Connecting...',
+  open: 'Live',
+  reconnecting: 'Reconnecting...',
+  error: 'Stream error',
+};
+
+/** Live Tail: SSE subscription with pause/resume, 2000-row buffer and lag notice. */
+export function LiveTailPage(): JSX.Element {
+  const auth = useAuth();
+  const [serviceWindow] = useState(() => ({
+    fromMs: Date.now() - 3_600_000,
+    toMs: Date.now(),
+  }));
+  const [services, setServices] = useState<string[]>([]);
+  const [level, setLevel] = useState<Level>('INFO');
+  const [keywordDraft, setKeywordDraft] = useState('');
+  const [subscription, setSubscription] = useState<LogStreamParams | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const servicesQuery = useServices(serviceWindow.fromMs, serviceWindow.toMs);
+  const serviceOptions = useMemo(
+    () => (servicesQuery.data?.items ?? []).map((item) => ({ value: item.name, label: item.name })),
+    [servicesQuery.data],
+  );
+
+  // Do not gate the stream on a console token: auth_disabled deployments have
+  // no token at all. With auth enabled a missing/invalid token fails fast and
+  // the hook stops reconnecting (see useLogStream).
+  const stream = useLogStream(subscription ?? EMPTY_PARAMS, {
+    enabled: Boolean(subscription),
+    token: auth.token,
+    maxRows: DEFAULT_MAX_ROWS,
+  });
+
+  const subscribe = (): void => {
+    if (services.length === 0) {
+      setFormError(t('Select 1-5 services to start the live tail'));
+      return;
+    }
+    if (services.length > 5) {
+      setFormError(t('Choose at most 5 services for live tail'));
+      return;
+    }
+    setFormError(null);
+    setSubscription({ services, level_min: level, q: keywordDraft.trim() });
+  };
+
+  const rows = useMemo(() => [...stream.rows].reverse(), [stream.rows]);
+  const buffered = stream.rows.length;
+  const statusKey = STATUS_KEYS[stream.status] ?? stream.status;
+
+  return (
+    <div className="page live-page">
+      <header className="page-header">
+        <div className="page-title-block">
+          <h1>{t('Live tail')}</h1>
+          <p className="page-subtitle">
+            {t('Live tail streams WARN+ and INFO logs in real time over SSE. History is not replayed.')}
+          </p>
+        </div>
+        <span className={`stream-status stream-${stream.status}`} aria-live="polite">
+          <span className="status-dot" aria-hidden="true" />
+          {t(statusKey)}
+          {stream.status === 'reconnecting' && stream.reconnectAttempt > 0
+            ? ` (${stream.reconnectAttempt})`
+            : ''}
+        </span>
+      </header>
+
+      {!auth.hasToken ? (
+        <div className="banner banner-warn">
+          <span>{t('Console token required')}</span>
+          <button type="button" className="link-button" onClick={auth.openTokenDialog}>
+            {t('Set console token')}
+          </button>
+        </div>
+      ) : null}
+
+      <form
+        className="filter-bar live-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          subscribe();
+        }}
+      >
+        <MultiSelect
+          label={t('Services filter')}
+          options={serviceOptions}
+          selected={services}
+          onChange={(next) => {
+            setServices(next);
+            setFormError(null);
+          }}
+          max={5}
+          placeholder={t('Select services')}
+        />
+        <SelectField
+          label={t('Min level')}
+          value={level}
+          options={LEVELS.map((item) => ({ value: item, label: item }))}
+          onChange={(next) => setLevel(next as Level)}
+        />
+        <Field label={t('Keyword')} htmlFor="live-q">
+          <input
+            id="live-q"
+            className="input"
+            type="text"
+            value={keywordDraft}
+            onChange={(event) => setKeywordDraft(event.target.value)}
+            placeholder={t('timeout order')}
+            autoComplete="off"
+          />
+        </Field>
+        <div className="filter-actions">
+          <ActionButton type="submit" variant="primary" disabled={services.length > 5}>
+            {t('Subscribe')}
+          </ActionButton>
+          <span className="muted small">{t('Selected {count}/5', { count: services.length })}</span>
+        </div>
+        {formError ? (
+          <p className="inline-error" role="alert">
+            {formError}
+          </p>
+        ) : null}
+      </form>
+
+      {stream.errorMessage ? (
+        <p className="inline-error" role="alert">
+          {stream.errorMessage}
+        </p>
+      ) : null}
+      {stream.lagged > 0 ? (
+        <div className="banner banner-warn" role="status">
+          {t('Server lagged: {count} records dropped', { count: stream.lagged })}
+        </div>
+      ) : null}
+      {stream.overflowDropped > 0 ? (
+        <div className="banner banner-warn" role="status">
+          {t('Buffer limit {count} reached, oldest rows dropped', { count: DEFAULT_MAX_ROWS })}
+        </div>
+      ) : null}
+
+      <div className="live-toolbar">
+        <span className="muted">
+          {t('{count} rows', { count: buffered })} / {DEFAULT_MAX_ROWS}
+        </span>
+        <div className="toolbar-actions">
+          {stream.paused ? (
+            <ActionButton variant="primary" onClick={stream.resume}>
+              {t('Resume')}
+            </ActionButton>
+          ) : (
+            <ActionButton variant="secondary" onClick={stream.pause}>
+              {t('Pause')}
+            </ActionButton>
+          )}
+          <ActionButton variant="ghost" onClick={stream.clear}>
+            {t('Clear')}
+          </ActionButton>
+        </div>
+      </div>
+
+      {!subscription ? (
+        <EmptyState title={t('Select 1-5 services to start the live tail')} />
+      ) : rows.length === 0 ? (
+        <EmptyState title={t('Waiting for logs...')} />
+      ) : (
+        <ul className="live-rows" aria-label={t('Live tail')}>
+          {rows.map((log) => (
+            <li key={log.id} className="live-row">
+              <span className="log-col-time" title={formatUtcTime(log.ts_us)}>
+                {formatLocalTime(log.ts_us)}
+              </span>
+              <LevelChip level={log.level} />
+              <span className="live-service mono">{log.service}</span>
+              <span className="live-msg" title={log.msg}>
+                {log.msg}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,190 @@
+# goLogs
+
+English | [简体中文](README.zh-CN.md)
+
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![Go](https://img.shields.io/badge/Go-1.26%20(Server)%20%7C%201.23%2B%20(SDK)-00ADD8?logo=go&logoColor=white)](server/go.mod)
+[![Java](https://img.shields.io/badge/Java-8%20%2F%2017-ED8B00?logo=openjdk&logoColor=white)](sdk/java/README.md)
+[![Python](https://img.shields.io/badge/Python-3.8%2B-3776AB?logo=python&logoColor=white)](sdk/python/README.md)
+[![Web UI](https://img.shields.io/badge/Web%20UI-React%2018%20%2B%20Vite-61DAFB?logo=react&logoColor=black)](web/README.md)
+
+**goLogs** is a self-hosted logging and distributed tracing platform for multi-language services (**Go**, **Java**, **Python**). It is engineered to handle ~100 GB/day of raw logs using only **MySQL / GoldenDB + Redis + S3-compatible object storage** — no Kafka, Elasticsearch, or ClickHouse required.
+
+---
+
+## Key Features
+
+- **Minimal Infrastructure Footprint**: Built exclusively on MySQL 8.0 / GoldenDB (metadata, segment manifests, hot tables), Redis 7 (durable Streams buffer, dedupe, quotas, leases, Live Tail Pub/Sub), and S3-compatible object storage.
+- **Hot/Cold Tiered Storage (`glseg v2`)**:
+  - **Cold / Full Source of Truth (S3)**: All logs and spans are packed into immutable columnar `.glseg` v2 segments with zstd-compressed column groups, block-level token inverted indexes, Bloom filters, predicate pushdown, lazy materialization, and SLRU block / tiered footer caches (default 180-day retention).
+  - **Hot Path (MySQL / GoldenDB)**: `WARN+` logs and sampled/error spans are indexed into daily hot tables (`log_hot_YYYYMMDD`, `span_hot_YYYYMMDD`) for sub-second retrieval (default 15-day retention).
+- **Single Static Binary with Role Splitting**: `golog-server` embeds the React Web UI via `go:embed`. Run `--roles all` for development or split across `collector`, `chunker`, `indexer`, `compactor`, `retention`, and `query` in production.
+- **Zero-Dependency Core SDKs + OTLP**:
+  - **Go**: `log/slog` handler, `net/http` and `gin` middleware, outbound `http.RoundTripper` propagation.
+  - **Java**: `golog-core` (zero deps, JDK 8+), Logback, Log4j2, legacy Log4j 1.x, Servlet filters (`javax` & `jakarta`), Spring Boot 2 & 3 starters, and a single shaded `golog-all` JAR for non-Boot/legacy deployments.
+  - **Python**: Pure standard-library core (`logging.Handler`, `contextvars`, fork-safe) with optional adapters for Flask, Django, FastAPI/Starlette, WSGI, `requests`, `httpx`, and `aiohttp`.
+  - **OpenTelemetry Compatible**: Collector natively accepts OTLP/HTTP on `/v1/logs` and `/v1/traces` (protobuf or JSON) and propagates W3C `traceparent`/`tracestate`.
+- **Offline-Ready Web Console**: Embedded React 18 + TypeScript + Vite UI with zero external CDN dependencies — log search, Live Tail (SSE), trace waterfall with cross-service edges, log context drawer, service overview, and admin console.
+- **Production Guardrails**: Mandatory time range enforced at the Go type level (`TimeRange`), query window & scan budgets, per-application rate limits & daily quotas, DBA pre-created table workflow (`golog-ddl`), dead-letter quarantine, and hot-table gap backfill from S3 (`golog-server backfill-hot`).
+
+---
+
+## Architecture
+
+![goLogs Architecture](docs/images/architecture.png)
+
+- **Real-time visibility**: `WARN`/`ERROR`/`FATAL` logs and spans are searchable within seconds via hot tables; Live Tail streams logs in real time via SSE; `INFO`/`DEBUG` logs become searchable in historical queries once sealed to S3 (default ≤ 5 min, or immediately via `POST /api/v1/ops/flush` in dev mode).
+- **DDD & CQRS**: Server internals follow strict hexagonal boundaries (`interfaces -> application -> domain <- infrastructure`), verified in CI by `make depcheck`.
+
+---
+
+## Web Console
+
+The embedded React 18 + TypeScript + Vite console ships inside `golog-server` with zero external CDN dependencies and supports both Light/Dark themes and English/Chinese UI switching.
+
+### Log Search & Structured Stack Inspection
+![Log Search](docs/images/ui-logs.png)
+
+### Distributed Trace Waterfall & Cross-Service Call Graph
+![Trace Waterfall](docs/images/ui-trace.png)
+
+### Service Overview & Hourly Volume
+![Service Overview](docs/images/ui-services.png)
+
+---
+
+## Quick Start
+
+### Option 1: Full Stack via Docker Compose
+
+Start MySQL 8.0, Redis 7, S3 mock (`adobe/s3mock`), and `golog-server` (with the embedded Web UI) in one command:
+
+```bash
+docker compose -f deploy/docker-compose.full.yml up -d --build
+curl http://127.0.0.1:8080/readyz
+```
+
+Open **http://127.0.0.1:8080/** in your browser and enter the default development console token: `dev-console-token-change-me`.
+
+### Option 2: Build & Run from Source
+
+Prerequisites: Docker Compose, Go 1.26+, Node.js 24+.
+
+```bash
+make infra-up            # Start dev MySQL (:13306), Redis (:16379), S3 mock (:19090)
+make web-embed           # Build React UI into server/web/dist
+make build-server        # Build static binary bin/golog-server
+make run-dev             # Run --roles all --auto-migrate with deploy/golog.example.yaml
+```
+
+### Issue an API Key & Run the Cross-Language E2E Demo
+
+Create an application and ingest key via the Admin API:
+
+```bash
+TOKEN=dev-console-token-change-me
+APP=$(curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"name":"demo"}' http://127.0.0.1:8080/api/v1/apps | jq -r .id)
+KEY=$(curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"env":"dev"}' http://127.0.0.1:8080/api/v1/apps/$APP/keys | jq -r .plaintext)
+echo "Ingest Key: $KEY"
+```
+
+Run the automated cross-language end-to-end suite (`java-legacy` [Boot 2 / JDK 8] → `java-gateway` [Boot 3 / JDK 17] → `go-inventory` → `py-pricing`):
+
+```bash
+make e2e
+```
+
+See [docs/examples.md](docs/examples.md) for manual walkthrough steps.
+
+---
+
+## SDKs & Instrumentation
+
+All SDKs share protocol **v1** ([docs/protocol.md](docs/protocol.md)) and are verified against a common cross-language conformance suite ([`sdk/testdata/protocol/serialization.json`](sdk/testdata/protocol/serialization.json)).
+
+| SDK | Runtime / Frameworks | Highlights | Guide |
+|---|---|---|---|
+| **Go** | Go 1.23+, `log/slog`, `net/http`, `gin` (separate module) | Zero third-party deps in core; `WrapTransport` outbound propagation | [sdk/go/README.md](sdk/go/README.md) |
+| **Java** | JDK 8 / 17, Logback, Log4j2, Log4j 1.x, Servlet (`javax`/`jakarta`), Spring Boot 2.7 & 3.2 | Zero deps in `golog-core`; single shaded `golog-all` JAR for legacy apps; `@Traced`, RestTemplate/WebClient/Feign/OkHttp | [sdk/java/README.md](sdk/java/README.md) |
+| **Python** | Python 3.8+, Flask, Django, FastAPI/Starlette, WSGI, `requests`, `httpx`, `aiohttp` | Pure stdlib core; `contextvars` async support; `os.register_at_fork` safe for Gunicorn/Uvicorn | [sdk/python/README.md](sdk/python/README.md) |
+| **OTLP** | Any OpenTelemetry SDK / Java Agent | Zero-code ingestion via `POST /v1/logs` and `POST /v1/traces` | [docs/protocol.md](docs/protocol.md) |
+
+**Public package coordinates** (automated release pipelines configured in [docs/release.md](docs/release.md)):
+
+- **Go**: `go get github.com/wyeye/goLogs/sdk/go` (and `github.com/wyeye/goLogs/sdk/go/middleware/gin`)
+- **Java (Maven Central)**: `cn.wyeye.golog:golog-spring-boot3-starter` / `golog-spring-boot2-starter` / `golog-all`
+- **Python (PyPI)**: `pip install golog-sdk` (optional extras: `[flask]`, `[django]`, `[fastapi]`, `[requests]`, `[httpx]`, `[aiohttp]`)
+- **Container Image (GHCR)**: `ghcr.io/wyeye/gologs`
+
+See [docs/sdk-quickstart.md](docs/sdk-quickstart.md) for one-page onboarding.
+
+---
+
+## Production Deployment Overview
+
+In production, split `golog-server` roles and have your DBA pre-create tables via `golog-ddl` (the application DB account only needs DML permissions):
+
+```bash
+# Generate static + daily hot-table DDL for DBA execution
+golog-ddl plan --dialect mysql --tz Asia/Shanghai --from 2026-01-01 --days 30 --with-static
+
+# Validate configuration before rollout
+golog-server config-check --config /etc/golog/golog.yaml
+
+# Run roles independently
+golog-server --config /etc/golog/golog.yaml --roles collector
+golog-server --config /etc/golog/golog.yaml --roles chunker,indexer,query
+golog-server --config /etc/golog/golog.yaml --roles compactor,retention
+```
+
+Full deployment, configuration reference, Prometheus metrics, security hardening, and incident runbooks are documented in [docs/operations.md](docs/operations.md).
+
+---
+
+## Repository Structure
+
+| Path | Description |
+|---|---|
+| [`server/`](server/) | Go backend (`golog-server`, `golog-ddl`, `golog-loadgen`), DDD bounded contexts, `glseg v2` codec, SQL migrations, embedded UI host |
+| [`sdk/go/`](sdk/go/) | Go SDK (`golog`, `middleware/nethttp`, `middleware/gin`) |
+| [`sdk/java/`](sdk/java/) | Java multi-module Maven SDK (`core`, `logback`, `log4j2`, `log4j1`, `servlet-javax/jakarta`, `spring-boot2/3-starter`, `golog-all`) |
+| [`sdk/python/`](sdk/python/) | Python SDK (`golog-sdk`) with optional framework extras |
+| [`web/`](web/) | React 18 + TypeScript + Vite console + standalone mock API (`npm run mock`) |
+| [`examples/`](examples/) | Cross-language microservice demo (`java-legacy`, `java-gateway`, `go-inventory`, `py-pricing`) |
+| [`deploy/`](deploy/) | Multi-stage `Dockerfile`, `docker-compose.yml`, `docker-compose.full.yml`, `golog.example.yaml` |
+| [`scripts/`](scripts/) | DDD dependency checker (`depcheck.sh`), cross-language E2E harness (`e2e.sh`), load test runner (`loadtest.sh`) |
+| [`docs/`](docs/README.md) | Architecture, domain model, protocol, API, `glseg v2`, storage, operations, and performance docs |
+
+---
+
+## Status & Verification
+
+- **Implemented & Verified**: Full server (`collector`, `chunker`, `indexer`, `compactor`, `retention`, `query`), Go/Java/Python SDKs, embedded Web UI, cross-language examples, unit/race/integration tests (`make ci`), and automated E2E (`make e2e`).
+- **Synthetic Load Test** ([docs/loadtest.md](docs/loadtest.md)): Single-process `--roles all` sustained 2,300 logs/s for 10 minutes (~200 GB/day equivalent) plus 12,000 logs/s peak (and 40,000 logs/s short burst) with zero data loss verified across S3 manifests and hot tables.
+- **Pending Production Validation**: Real GoldenDB environment compatibility spike ([docs/ddl/goldendb/README.md](docs/ddl/goldendb/README.md)) and real-world production log corpus benchmarking (compression ratio, token index / Bloom saturation, real S3 concurrent Range GET latency).
+
+---
+
+## Documentation
+
+Full index: **[docs/README.md](docs/README.md)** *(detailed technical & operations references are in Chinese)*.
+
+| Topic | Document |
+|---|---|
+| Architecture & Storage | [docs/architecture.md](docs/architecture.md) · [docs/storage.md](docs/storage.md) · [docs/glseg.md](docs/glseg.md) · [docs/ddl/mysql/](docs/ddl/mysql/) |
+| Protocol & HTTP API | [docs/protocol.md](docs/protocol.md) · [docs/api.md](docs/api.md) |
+| SDK Onboarding & Examples | [docs/sdk-quickstart.md](docs/sdk-quickstart.md) · [docs/sdk-design.md](docs/sdk-design.md) · [docs/examples.md](docs/examples.md) |
+| Operations, Load Testing & Release | [docs/operations.md](docs/operations.md) · [docs/loadtest.md](docs/loadtest.md) · [docs/release.md](docs/release.md) |
+
+---
+
+## Contributing & Security
+
+- Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) for local setup, DDD dependency rules, and testing guidelines.
+- To report a security vulnerability, please follow [SECURITY.md](SECURITY.md).
+
+## License
+
+Licensed under the [Apache License 2.0](LICENSE).

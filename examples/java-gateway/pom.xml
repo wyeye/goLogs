@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <!-- Spring Boot 3.2 + JDK 17: the modern half of the cross-language example. -->
+  <parent>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-parent</artifactId>
+    <version>3.2.5</version>
+    <relativePath/>
+  </parent>
+
+  <groupId>cn.wyeye.golog.examples</groupId>
+  <artifactId>java-gateway</artifactId>
+  <version>1.0.0</version>
+  <name>goLogs example - java-gateway</name>
+  <description>
+    Spring Boot 3.2.5 (JDK 17) order gateway instrumented with the goLogs
+    golog-spring-boot3-starter; calls the Go inventory service over RestTemplate.
+  </description>
+
+  <properties>
+    <java.version>17</java.version>
+    <golog.version>0.1.0-SNAPSHOT</golog.version>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-web</artifactId>
+    </dependency>
+    <!-- Enables the @Traced aspect (TracedAspect). -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-aop</artifactId>
+    </dependency>
+    <!-- The goLogs SDK: filter, logback appender, RestTemplate propagation, @Traced. -->
+    <dependency>
+      <groupId>cn.wyeye.golog</groupId>
+      <artifactId>golog-spring-boot3-starter</artifactId>
+      <version>${golog.version}</version>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-maven-plugin</artifactId>
+      </plugin>
+    </plugins>
+  </build>
+</project>

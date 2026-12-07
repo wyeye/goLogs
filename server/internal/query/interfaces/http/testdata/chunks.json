@@ -1,0 +1,23 @@
+{
+  "items": [
+    {
+      "segment_id": "402b5c25-2398-0c94",
+      "kind": "log",
+      "service": "gateway",
+      "bucket_start_us": 1796432400000000,
+      "min_ts_us": 1796432400000000,
+      "max_ts_us": 1796435999999999,
+      "rows": 2827,
+      "raw_bytes": 1947803,
+      "stored_bytes": 243475,
+      "s3_key": "logs/gateway/dt=2026-12-05/hh=01/402b5c2523980c941e71cfebff1953a2.glseg",
+      "state": "COMPACTED"
+    }
+  ],
+  "window": {
+    "from_us": 1796433090405000,
+    "to_us": 1796443890405000,
+    "clamped": false
+  },
+  "warnings": []
+}

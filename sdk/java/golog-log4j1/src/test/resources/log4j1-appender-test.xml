@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE log4j:configuration SYSTEM "log4j.dtd">
+<!-- Test configuration for the Golog log4j 1.x appender through log4j.xml
+     (DOMConfigurator). ${golog.endpoint} is resolved from the system property
+     the test sets. -->
+<log4j:configuration xmlns:log4j="http://jakarta.apache.org/log4j/">
+  <appender name="GOLOG" class="cn.wyeye.golog.log4j1.GologAppender">
+    <param name="endpoint" value="${golog.endpoint}"/>
+    <param name="apiKey" value="log4j1-xml-key"/>
+    <param name="service" value="log4j1-xml-test"/>
+    <param name="instance" value="pod-xml"/>
+    <param name="flushIntervalMillis" value="10"/>
+    <param name="maskKeys" value="password,secret"/>
+  </appender>
+
+  <root>
+    <level value="DEBUG"/>
+    <appender-ref ref="GOLOG"/>
+  </root>
+</log4j:configuration>

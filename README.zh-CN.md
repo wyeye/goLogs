@@ -1,0 +1,190 @@
+# goLogs
+
+[English](README.md) | 简体中文
+
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![Go](https://img.shields.io/badge/Go-1.26%20(Server)%20%7C%201.23%2B%20(SDK)-00ADD8?logo=go&logoColor=white)](server/go.mod)
+[![Java](https://img.shields.io/badge/Java-8%20%2F%2017-ED8B00?logo=openjdk&logoColor=white)](sdk/java/README.md)
+[![Python](https://img.shields.io/badge/Python-3.8%2B-3776AB?logo=python&logoColor=white)](sdk/python/README.md)
+[![Web UI](https://img.shields.io/badge/Web%20UI-React%2018%20%2B%20Vite-61DAFB?logo=react&logoColor=black)](web/README.md)
+
+**goLogs** 是一个面向多语言业务系统（**Go / Java / Python**）的自托管日志与分布式追踪平台，涵盖 SDK 写入、Web UI 检索定位与跨服务追踪链。面向每日 **100 GB 原始日志**规模设计，**仅依赖 MySQL / GoldenDB + Redis + S3 兼容对象存储**，无需引入 Kafka、Elasticsearch 或 ClickHouse。
+
+---
+
+## 核心特性
+
+- **极简中间件依赖**：仅需 MySQL 8.0 / GoldenDB（元数据、分段清单、热表）、Redis 7（Streams 持久缓冲、去重、配额、租约、Live Tail Pub/Sub）与 S3 兼容对象存储。
+- **冷热分层存储（`glseg v2`）**：
+  - **全量事实来源（S3 冷层）**：所有日志与 Span 以不可变列式 `.glseg` v2 分段存储，采用列组独立 zstd 压缩、块级词元倒排索引、Bloom 过滤、谓词下推、延迟物化以及 SLRU 块缓存与分层页脚缓存（默认保留 180 天）。
+  - **秒级热检索（MySQL / GoldenDB 热层）**：`WARN+` 日志与采样/错误 Span 写入按天分表（`log_hot_YYYYMMDD`、`span_hot_YYYYMMDD`），实现秒级可查（默认保留 15 天）。
+- **单二进制多角色部署**：`golog-server` 通过 `go:embed` 内嵌 React Web UI；开发与小规模场景可用 `--roles all` 单进程运行，生产环境按 `collector`、`chunker`、`indexer`、`compactor`、`retention`、`query` 灵活拆分与水平扩缩容。
+- **零第三方依赖核心 SDK + OTLP 兼容**：
+  - **Go**：`log/slog` Handler、`net/http` 与 `gin`（独立 module）中间件、`WrapTransport` 出站传播。
+  - **Java**：`golog-core`（零第三方依赖，JDK 8+）、Logback、Log4j2、传统 Log4j 1.x、`javax`/`jakarta` Servlet Filter、Spring Boot 2 & 3 Starter，以及面向传统/非 Boot 项目的单 jar 聚合包 `golog-all`。
+  - **Python**：纯标准库核心（`logging.Handler`、`contextvars`、支持 `fork` 多进程安全），可选适配 Flask、Django、FastAPI/Starlette、WSGI 及 `requests`/`httpx`/`aiohttp`。
+  - **OpenTelemetry 兼容**：Collector 原生支持 OTLP/HTTP（`/v1/logs`、`/v1/traces`，protobuf 或 JSON），全链路遵循 W3C `traceparent`/`tracestate`。
+- **可离线运行的 Web 控制台**：React 18 + TypeScript + Vite 构建，静态资源全部本地打包、无外部 CDN 依赖；提供日志检索、Live Tail（SSE）、链路瀑布图与跨服务调用拓扑、日志上下文、服务概览与管理台。
+- **生产级护栏**：Go 类型层面强制所有查询必带时间范围（`TimeRange`）、查询窗口与扫描预算控制、按应用限流与日配额、DBA 预建表工具（`golog-ddl`）、死信隔离区以及从 S3 回填缺失热表的 `backfill-hot` 命令。
+
+---
+
+## 总体架构
+
+![goLogs 总体架构](docs/images/architecture.png)
+
+- **实时性**：`WARN`/`ERROR`/`FATAL` 与采样 Span 秒级可查；Live Tail 经 SSE 实时推送；`INFO`/`DEBUG` 在封存为 S3 分段后可历史检索（默认 ≤ 5 分钟，开发模式可通过 `POST /api/v1/ops/flush` 立即封存）。
+- **DDD + CQRS**：服务端采用限界上下文与六边形分层（`interfaces -> application -> domain <- infrastructure`），由 `make depcheck` 在 CI 中强制校验依赖方向。
+
+---
+
+## Web 控制台预览
+
+内嵌于 `golog-server` 二进制中的 React 18 + TypeScript + Vite 控制台，静态资源完全本地打包（无外部 CDN），支持浅色/深色主题与中英文切换。
+
+### 日志检索与结构化堆栈定位
+![日志检索界面](docs/images/ui-logs.png)
+
+### 分布式链路瀑布图与跨服务调用拓扑
+![链路详情瀑布图](docs/images/ui-trace.png)
+
+### 服务概览与每小时日志用量
+![服务概览界面](docs/images/ui-services.png)
+
+---
+
+## 快速开始
+
+### 方式一：Docker Compose 一键启动全栈
+
+一条命令拉起 MySQL 8.0、Redis 7、S3 mock（`adobe/s3mock`）与内嵌 Web UI 的 `golog-server`：
+
+```bash
+docker compose -f deploy/docker-compose.full.yml up -d --build
+curl http://127.0.0.1:8080/readyz
+```
+
+浏览器访问 **http://127.0.0.1:8080/**，输入默认开发控制台令牌：`dev-console-token-change-me`。
+
+### 方式二：源码构建运行
+
+环境要求：Docker Compose、Go 1.26+、Node.js 24+。
+
+```bash
+make infra-up            # 启动开发基础设施（MySQL :13306 / Redis :16379 / S3 mock :19090）
+make web-embed           # 构建 React UI 并嵌入 server/web/dist
+make build-server        # 编译静态二进制 bin/golog-server
+make run-dev             # 使用 deploy/golog.example.yaml 以 --roles all --auto-migrate 启动
+```
+
+### 签发采集 Key 与跨语言端到端验证
+
+通过管理 API 创建应用并签发采集 Key（明文仅返回一次）：
+
+```bash
+TOKEN=dev-console-token-change-me
+APP=$(curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"name":"demo"}' http://127.0.0.1:8080/api/v1/apps | jq -r .id)
+KEY=$(curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"env":"dev"}' http://127.0.0.1:8080/api/v1/apps/$APP/keys | jq -r .plaintext)
+echo "Ingest Key: $KEY"
+```
+
+运行全自动跨语言端到端验证（`java-legacy` [Boot 2 / JDK 8] → `java-gateway` [Boot 3 / JDK 17] → `go-inventory` → `py-pricing`）：
+
+```bash
+make e2e
+```
+
+手动运行步骤与控制台演示指南见 [docs/examples.md](docs/examples.md)。
+
+---
+
+## 多语言 SDK 与接入
+
+三语言 SDK 统一实现上报协议 **v1**（[docs/protocol.md](docs/protocol.md)），并通过同一套跨语言一致性测试向量校验（[`sdk/testdata/protocol/serialization.json`](sdk/testdata/protocol/serialization.json)）。
+
+| SDK | 运行时 / 框架 | 特点 | 文档 |
+|---|---|---|---|
+| **Go** | Go 1.23+，`log/slog`、`net/http`、`gin`（独立 module） | 核心零第三方依赖；`WrapTransport` 出站传播 | [sdk/go/README.md](sdk/go/README.md) |
+| **Java** | JDK 8 / 17，Logback、Log4j2、Log4j 1.x、Servlet（`javax`/`jakarta`）、Spring Boot 2.7 / 3.2 | `golog-core` 零依赖；老项目单 jar `golog-all`；支持 `@Traced` 与 RestTemplate/WebClient/Feign/OkHttp | [sdk/java/README.md](sdk/java/README.md) |
+| **Python** | Python 3.8+，Flask、Django、FastAPI/Starlette、WSGI、`requests`/`httpx`/`aiohttp` | 纯标准库核心；`contextvars` 异步上下文；支持 `os.register_at_fork`（Gunicorn/Uvicorn） | [sdk/python/README.md](sdk/python/README.md) |
+| **OTLP** | 任意 OpenTelemetry SDK / Java Agent | 通过 `POST /v1/logs` 与 `POST /v1/traces` 零代码接入 | [docs/protocol.md](docs/protocol.md) |
+
+**公网安装坐标**（自动化发布流程见 [docs/release.md](docs/release.md)）：
+
+- **Go**：`go get github.com/wyeye/goLogs/sdk/go`（Gin 适配：`github.com/wyeye/goLogs/sdk/go/middleware/gin`）
+- **Java（Maven Central）**：`cn.wyeye.golog:golog-spring-boot3-starter` / `golog-spring-boot2-starter` / `golog-all`
+- **Python（PyPI）**：`pip install golog-sdk`（可选扩展：`[flask]`、`[django]`、`[fastapi]`、`[requests]`、`[httpx]`、`[aiohttp]`）
+- **容器镜像（GHCR）**：`ghcr.io/wyeye/gologs`
+
+业务接入一页纸请见 [docs/sdk-quickstart.md](docs/sdk-quickstart.md)。
+
+---
+
+## 生产部署概览
+
+生产环境由 DBA 使用 `golog-ddl` 预建表（应用数据库账号仅需 DML 权限），并按角色拆分部署：
+
+```bash
+# 生成静态表与未来 N 天热表 DDL 供 DBA 执行
+golog-ddl plan --dialect mysql --tz Asia/Shanghai --from 2026-01-01 --days 30 --with-static
+
+# 上线前校验配置并排查不安全默认值
+golog-server config-check --config /etc/golog/golog.yaml
+
+# 按角色独立启停与扩缩容
+golog-server --config /etc/golog/golog.yaml --roles collector
+golog-server --config /etc/golog/golog.yaml --roles chunker,indexer,query
+golog-server --config /etc/golog/golog.yaml --roles compactor,retention
+```
+
+完整部署指南、配置项参考、Prometheus 指标、安全加固与故障处置手册见 [docs/operations.md](docs/operations.md)。
+
+---
+
+## 仓库目录
+
+| 路径 | 内容 |
+|---|---|
+| [`server/`](server/) | Go 服务端（`golog-server`、`golog-ddl`、`golog-loadgen`）、DDD 限界上下文、`glseg v2` 编解码、SQL 迁移与内嵌 UI 宿主 |
+| [`sdk/go/`](sdk/go/) | Go SDK（核心、`middleware/nethttp`、`middleware/gin`） |
+| [`sdk/java/`](sdk/java/) | Java Maven 多模块 SDK（`core`、`logback`、`log4j2`、`log4j1`、`servlet-javax/jakarta`、`spring-boot2/3-starter`、`golog-all`） |
+| [`sdk/python/`](sdk/python/) | Python SDK（`golog-sdk`）及可选框架适配器 |
+| [`web/`](web/) | React 18 + TypeScript + Vite 控制台及无依赖 Mock API（`npm run mock`） |
+| [`examples/`](examples/) | 跨语言微服务示例（`java-legacy`、`java-gateway`、`go-inventory`、`py-pricing`） |
+| [`deploy/`](deploy/) | 多阶段 `Dockerfile`、`docker-compose.yml`、`docker-compose.full.yml`、`golog.example.yaml` |
+| [`scripts/`](scripts/) | DDD 依赖检查（`depcheck.sh`）、端到端测试（`e2e.sh`）、压测脚本（`loadtest.sh`） |
+| [`docs/`](docs/README.md) | 架构、领域模型、协议、API、`glseg v2`、存储、运维与性能压测文档 |
+
+---
+
+## 项目状态与验证
+
+- **已完成**：服务端全部角色、Go/Java/Python 三语言 SDK、内嵌 Web UI、跨语言示例、单元/竞态/集成测试（`make ci`）以及全链路端到端验证（`make e2e`）。
+- **合成数据容量压测**（[docs/loadtest.md](docs/loadtest.md)）：单进程 `--roles all` 通过 2,300 条/秒持续 10 分钟（约合 200 GB/天）+ 12,000 条/秒峰值（以及 40,000 条/秒短时上探），S3 分段清单与热表零丢失核对一致。
+- **待真实生产环境验证**：GoldenDB 真实可写库兼容性 spike（[docs/ddl/goldendb/README.md](docs/ddl/goldendb/README.md)）与真实业务日志样本验证（压缩比、词元索引/Bloom 饱和率、真实 S3 并发 Range GET 延迟）。
+
+---
+
+## 文档导航
+
+完整索引请见 **[docs/README.md](docs/README.md)**。
+
+| 主题 | 文档 |
+|---|---|
+| 架构与存储 | [docs/architecture.md](docs/architecture.md) · [docs/storage.md](docs/storage.md) · [docs/glseg.md](docs/glseg.md) · [docs/ddl/mysql/](docs/ddl/mysql/) |
+| 上报协议与查询 API | [docs/protocol.md](docs/protocol.md) · [docs/api.md](docs/api.md) |
+| SDK 接入与示例 | [docs/sdk-quickstart.md](docs/sdk-quickstart.md) · [docs/sdk-design.md](docs/sdk-design.md) · [docs/examples.md](docs/examples.md) |
+| 运维、压测与发布 | [docs/operations.md](docs/operations.md) · [docs/loadtest.md](docs/loadtest.md) · [docs/release.md](docs/release.md) |
+
+---
+
+## 参与贡献与安全
+
+- 欢迎提 Issue 和 Pull Request！本地环境搭建、DDD 依赖检查与测试命令请参阅 [CONTRIBUTING.md](CONTRIBUTING.md)。
+- 如发现安全漏洞，请遵循 [SECURITY.md](SECURITY.md) 私下披露。
+
+## 开源协议
+
+本项目基于 [Apache License 2.0](LICENSE) 开源。

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Test configuration for the Golog log4j2 plugin: loaded explicitly by the
+  tests. The endpoint comes from the golog.endpoint system property.
+-->
+<Configuration status="WARN">
+  <Appenders>
+    <Golog name="GOLOG"
+           endpoint="${sys:golog.endpoint}"
+           apiKey="log4j2-test-key"
+           service="log4j2-test"
+           instance="pod-1"
+           env="test"
+           version="9.9.9"
+           minLevel="DEBUG"
+           queueSize="1000"
+           batchMaxRecords="10"
+           flushIntervalMillis="10"
+           captureCaller="always"
+           maskKeys="password,secret"
+           traceSampleRatio="1.0"/>
+  </Appenders>
+
+  <Loggers>
+    <Root level="TRACE" includeLocation="true">
+      <AppenderRef ref="GOLOG"/>
+    </Root>
+  </Loggers>
+</Configuration>

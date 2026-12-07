@@ -1,0 +1,4 @@
+# Third-party dependencies of the example. Install the SDK from this repository
+# first (it is not on PyPI):
+#   pip install -e ../../sdk/python      # or: pip install -e '../../sdk/python[flask]'
+flask>=3.0

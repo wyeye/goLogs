@@ -1,0 +1,70 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "golog-sdk"
+description = "goLogs Python SDK: log/trace reporting to the goLogs Collector (protocol v1)"
+readme = "README.md"
+requires-python = ">=3.8"
+license = { text = "Apache-2.0" }
+authors = [{ name = "goLogs" }]
+keywords = ["logging", "tracing", "observability", "golog"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.8",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: System :: Logging",
+    "Typing :: Typed",
+    "Operating System :: OS Independent",
+]
+dependencies = []
+dynamic = ["version"]
+
+[project.urls]
+Homepage = "https://github.com/wyeye/goLogs"
+Repository = "https://github.com/wyeye/goLogs"
+Documentation = "https://github.com/wyeye/goLogs/blob/main/sdk/python/README.md"
+Issues = "https://github.com/wyeye/goLogs/issues"
+
+[project.optional-dependencies]
+flask = ["flask>=2.0"]
+django = ["django>=3.2"]
+fastapi = ["starlette>=0.20", "fastapi>=0.90"]
+requests = ["requests>=2.20"]
+httpx = ["httpx>=0.24"]
+aiohttp = ["aiohttp>=3.8"]
+test = [
+    "pytest>=7",
+    "pytest-asyncio>=0.21",
+    "flask>=2.0",
+    "django>=3.2",
+    "starlette>=0.20",
+    "fastapi>=0.90",
+    "requests>=2.20",
+    "httpx>=0.24",
+    "aiohttp>=3.8",
+]
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+zip-safe = false
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+golog = ["py.typed"]
+
+[tool.setuptools.dynamic]
+version = { attr = "golog._version.__version__" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

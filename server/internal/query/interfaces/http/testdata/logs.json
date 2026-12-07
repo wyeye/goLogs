@@ -1,0 +1,43 @@
+{
+  "items": [
+    {
+      "id": "404512121657037879",
+      "ts_us": 1796443205274530.2,
+      "recv_us": 1796443205276264.2,
+      "level": "INFO",
+      "service": "order-svc",
+      "instance": "order-svc-1e54-0f09c",
+      "trace_id": "",
+      "span_id": "",
+      "logger": "com.acme.order.OrderService",
+      "thread": "http-nio-8080-exec-3",
+      "caller": "OrderService.java:96",
+      "msg": "kafka offset committed topic=order-events partition=2 offset=78671",
+      "fields": {
+        "order_id": 92854,
+        "user_id": "u-3048",
+        "latency_ms": 431,
+        "path": "/internal/health",
+        "method": "PUT",
+        "env": "prod"
+      },
+      "error": null,
+      "flags": {}
+    }
+  ],
+  "next_cursor": "eyJ2IjoxLCJrIjpbMTc5NjQ0MzE1MzM3MDEwOCwiNDA0NTExOTAzOTU1ODgyNzE3Il0sInciOlsxNzk2NDMzMDkwNDA1MDAwLDE3OTY0NDMyOTA0MDUwMDBdLCJmIjoiMjlmNGQxMmI3ZjE5NTM2N2IyZGM2MzZlNGU0MGFjMzIiLCJleHAiOjE3OTY0NDQ3OTA0MTF9.5fmnWDB8rNzew7kBL6VeGnHGh0MKQuWy53RnRKZbdmc",
+  "window": {
+    "from_us": 1796433090405000,
+    "to_us": 1796443290405000,
+    "clamped": false
+  },
+  "stats": {
+    "path": "cold",
+    "scanned_segments": 6,
+    "scanned_bytes": 130333333,
+    "pruned_segments": 249,
+    "elapsed_ms": 13,
+    "scan_truncated": false
+  },
+  "warnings": []
+}

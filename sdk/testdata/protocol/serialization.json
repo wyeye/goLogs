@@ -1,0 +1,233 @@
+{
+  "_comment": "Cross-language SDK conformance vectors. Each case gives the SDK-internal records (canonical form) and the exact request body semantics expected on the wire (docs/protocol.md). Compare as parsed JSON (key order is irrelevant). Numbers: ts_us/start_us/duration_us are integers. 'fields' / 'attrs' scalar values keep their JSON type; nested objects/arrays are serialized to a JSON *string* (compact, no spaces, key order as given).",
+  "cases": [
+    {
+      "name": "log_basic",
+      "kind": "logs",
+      "batch_id": "01J5Z8Y3W4E9Q2K7M6N1V0XABC",
+      "resource": { "service": "order-svc", "instance": "pod-1", "version": "1.4.2", "env": "prod", "host": "node-17", "lang": "java", "sdk": "golog-java/0.1.0" },
+      "records": [
+        { "ts_us": 1735689600123456, "level": "INFO", "msg": "hello" }
+      ],
+      "expected_body": {
+        "v": 1,
+        "batch_id": "01J5Z8Y3W4E9Q2K7M6N1V0XABC",
+        "resource": { "service": "order-svc", "instance": "pod-1", "version": "1.4.2", "env": "prod", "host": "node-17", "lang": "java", "sdk": "golog-java/0.1.0" },
+        "logs": [
+          { "ts_us": 1735689600123456, "level": "INFO", "msg": "hello" }
+        ]
+      }
+    },
+    {
+      "name": "log_full_with_trace_and_error",
+      "kind": "logs",
+      "batch_id": "01J5Z8Y3W4E9Q2K7M6N1V0XABD",
+      "resource": { "service": "order-svc", "instance": "pod-1" },
+      "records": [
+        {
+          "ts_us": 1735689601000001,
+          "level": "ERROR",
+          "msg": "create order failed",
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "00f067aa0ba902b7",
+          "logger": "com.acme.order.OrderService",
+          "thread": "http-nio-8080-exec-3",
+          "caller": "OrderService.java:142",
+          "fields": { "order_id": 10086, "user": "u-1" },
+          "error": { "type": "java.sql.SQLTimeoutException", "message": "query timed out", "stack": "java.sql.SQLTimeoutException: query timed out\n\tat A.b(A.java:1)\n" }
+        }
+      ],
+      "expected_body": {
+        "v": 1,
+        "batch_id": "01J5Z8Y3W4E9Q2K7M6N1V0XABD",
+        "resource": { "service": "order-svc", "instance": "pod-1" },
+        "logs": [
+          {
+            "ts_us": 1735689601000001,
+            "level": "ERROR",
+            "msg": "create order failed",
+            "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+            "span_id": "00f067aa0ba902b7",
+            "logger": "com.acme.order.OrderService",
+            "thread": "http-nio-8080-exec-3",
+            "caller": "OrderService.java:142",
+            "fields": { "order_id": 10086, "user": "u-1" },
+            "error": { "type": "java.sql.SQLTimeoutException", "message": "query timed out", "stack": "java.sql.SQLTimeoutException: query timed out\n\tat A.b(A.java:1)\n" }
+          }
+        ]
+      }
+    },
+    {
+      "name": "log_field_types_and_nesting",
+      "kind": "logs",
+      "batch_id": "b-fields",
+      "resource": { "service": "s", "instance": "i" },
+      "records": [
+        {
+          "ts_us": 1735689602000000,
+          "level": "WARN",
+          "msg": "types",
+          "fields": {
+            "i": 42,
+            "neg": -7,
+            "f": 1.5,
+            "t": true,
+            "n": null,
+            "s": "text",
+            "obj": { "a": { "b": 1 }, "c": [1, 2] },
+            "arr": [1, "x", null]
+          }
+        }
+      ],
+      "expected_body": {
+        "v": 1,
+        "batch_id": "b-fields",
+        "resource": { "service": "s", "instance": "i" },
+        "logs": [
+          {
+            "ts_us": 1735689602000000,
+            "level": "WARN",
+            "msg": "types",
+            "fields": {
+              "i": 42,
+              "neg": -7,
+              "f": 1.5,
+              "t": true,
+              "n": null,
+              "s": "text",
+              "obj": "{\"a\":{\"b\":1},\"c\":[1,2]}",
+              "arr": "[1,\"x\",null]"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "log_unicode_and_escapes",
+      "kind": "logs",
+      "batch_id": "b-unicode",
+      "resource": { "service": "s", "instance": "i" },
+      "records": [
+        { "ts_us": 1735689603000000, "level": "INFO", "msg": "中文 \"quoted\" \\ back\nline\ttab \u0001 ctrl 😀" }
+      ],
+      "expected_body": {
+        "v": 1,
+        "batch_id": "b-unicode",
+        "resource": { "service": "s", "instance": "i" },
+        "logs": [
+          { "ts_us": 1735689603000000, "level": "INFO", "msg": "中文 \"quoted\" \\ back\nline\ttab \u0001 ctrl 😀" }
+        ]
+      }
+    },
+    {
+      "name": "log_empty_msg_and_all_levels",
+      "kind": "logs",
+      "batch_id": "b-levels",
+      "resource": { "service": "s", "instance": "i" },
+      "records": [
+        { "ts_us": 1, "level": "DEBUG", "msg": "" },
+        { "ts_us": 2, "level": "INFO", "msg": "" },
+        { "ts_us": 3, "level": "WARN", "msg": "" },
+        { "ts_us": 4, "level": "ERROR", "msg": "" },
+        { "ts_us": 5, "level": "FATAL", "msg": "" }
+      ],
+      "expected_body": {
+        "v": 1,
+        "batch_id": "b-levels",
+        "resource": { "service": "s", "instance": "i" },
+        "logs": [
+          { "ts_us": 1, "level": "DEBUG", "msg": "" },
+          { "ts_us": 2, "level": "INFO", "msg": "" },
+          { "ts_us": 3, "level": "WARN", "msg": "" },
+          { "ts_us": 4, "level": "ERROR", "msg": "" },
+          { "ts_us": 5, "level": "FATAL", "msg": "" }
+        ]
+      }
+    },
+    {
+      "name": "span_basic_and_root",
+      "kind": "spans",
+      "batch_id": "01J5Z8Y3W4E9Q2K7M6N1V0XABE",
+      "resource": { "service": "order-svc", "instance": "pod-1" },
+      "records": [
+        {
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "00f067aa0ba902b7",
+          "parent_span_id": "",
+          "name": "POST /orders",
+          "kind": "SERVER",
+          "start_us": 1735689600100000,
+          "duration_us": 53456,
+          "status": "ERROR",
+          "status_message": "SQLTimeoutException",
+          "attrs": { "http.method": "POST", "http.status_code": 500 }
+        },
+        {
+          "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "span_id": "1111111111111111",
+          "parent_span_id": "00f067aa0ba902b7",
+          "name": "db.query",
+          "kind": "CLIENT",
+          "start_us": 1735689600110000,
+          "duration_us": 40000,
+          "status": "UNSET",
+          "attrs": {}
+        }
+      ],
+      "expected_body": {
+        "v": 1,
+        "batch_id": "01J5Z8Y3W4E9Q2K7M6N1V0XABE",
+        "resource": { "service": "order-svc", "instance": "pod-1" },
+        "spans": [
+          {
+            "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+            "span_id": "00f067aa0ba902b7",
+            "name": "POST /orders",
+            "kind": "SERVER",
+            "start_us": 1735689600100000,
+            "duration_us": 53456,
+            "status": "ERROR",
+            "status_message": "SQLTimeoutException",
+            "attrs": { "http.method": "POST", "http.status_code": 500 }
+          },
+          {
+            "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+            "span_id": "1111111111111111",
+            "parent_span_id": "00f067aa0ba902b7",
+            "name": "db.query",
+            "kind": "CLIENT",
+            "start_us": 1735689600110000,
+            "duration_us": 40000
+          }
+        ]
+      }
+    }
+  ],
+  "omission_rules": [
+    "Optional string fields that are empty ('' ) are OMITTED from the body (parent_span_id, trace_id, span_id, logger, thread, caller, status_message, resource.version/env/host/lang/sdk).",
+    "'fields'/'attrs' that are empty are OMITTED.",
+    "'status' UNSET and 'kind' INTERNAL may be omitted or sent explicitly; expected_body above uses omission for UNSET status and explicit kind. Compare tolerant: a missing 'status' equals \"UNSET\" and a missing 'kind' equals \"INTERNAL\".",
+    "'msg' is always present, even when empty."
+  ],
+  "level_mapping": {
+    "_comment": "framework level -> canonical level (docs/protocol.md §2.3)",
+    "logback_log4j2": { "TRACE": "DEBUG", "DEBUG": "DEBUG", "INFO": "INFO", "WARN": "WARN", "ERROR": "ERROR", "FATAL": "FATAL" },
+    "python_logging_numeric": { "5": "DEBUG", "10": "DEBUG", "20": "INFO", "30": "WARN", "40": "ERROR", "50": "FATAL" },
+    "go_slog_numeric": { "-8": "DEBUG", "-4": "DEBUG", "0": "INFO", "4": "WARN", "8": "ERROR", "12": "FATAL" }
+  },
+  "traceparent": {
+    "valid": [
+      { "header": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01", "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736", "span_id": "00f067aa0ba902b7", "sampled": true },
+      { "header": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00", "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736", "span_id": "00f067aa0ba902b7", "sampled": false }
+    ],
+    "invalid": [
+      "",
+      "garbage",
+      "00-00000000000000000000000000000000-00f067aa0ba902b7-01",
+      "00-4bf92f3577b34da6a3ce929d0e0e4736-0000000000000000-01",
+      "00-4BF92F3577B34DA6A3CE929D0E0E4736-00f067aa0ba902b7-01",
+      "00-4bf92f3577b34da6a3ce929d0e0e473-00f067aa0ba902b7-01",
+      "ff-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+    ]
+  }
+}

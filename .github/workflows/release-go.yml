@@ -1,0 +1,66 @@
+name: Release Go SDK
+
+on:
+  push:
+    tags:
+      - "sdk/go/v*"
+      - "sdk/go/middleware/gin/v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release-go:
+    name: Verify & warm Go module proxy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+
+      - name: Determine module and version
+        id: meta
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "$TAG" == sdk/go/middleware/gin/* ]]; then
+            MOD_DIR="sdk/go/middleware/gin"
+            MOD_PATH="github.com/wyeye/goLogs/sdk/go/middleware/gin"
+            VERSION="${TAG#sdk/go/middleware/gin/}"
+          else
+            MOD_DIR="sdk/go"
+            MOD_PATH="github.com/wyeye/goLogs/sdk/go"
+            VERSION="${TAG#sdk/go/}"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "mod_dir=$MOD_DIR" >> "$GITHUB_OUTPUT"
+          echo "mod_path=$MOD_PATH" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Validate middleware/gin pins a released sdk/go version
+        if: steps.meta.outputs.mod_dir == 'sdk/go/middleware/gin'
+        run: |
+          if grep -qE 'github\.com/wyeye/goLogs/sdk/go\s+v0\.0\.0' sdk/go/middleware/gin/go.mod; then
+            echo "::error::sdk/go/middleware/gin/go.mod still requires v0.0.0; pin a released sdk/go tag before releasing."
+            exit 1
+          fi
+
+      - name: Vet and test module
+        working-directory: ${{ steps.meta.outputs.mod_dir }}
+        run: |
+          go vet ./...
+          go test -race -count=2 ./...
+
+      - name: Warm proxy.golang.org
+        run: |
+          GOPROXY=https://proxy.golang.org curl -fsS \
+            "https://proxy.golang.org/${{ steps.meta.outputs.mod_path }}/@v/${{ steps.meta.outputs.version }}.info" \
+            || echo "Proxy indexing triggered; may take a moment to appear."
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${{ steps.meta.outputs.tag }}" \
+            --title "${{ steps.meta.outputs.tag }}" \
+            --generate-notes

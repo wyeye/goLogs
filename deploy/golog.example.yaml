@@ -1,0 +1,456 @@
+# goLogs server configuration (docs/architecture.md §9, docs/operations.md).
+#
+# Every key is documented here. Unknown keys are rejected at startup.
+# Values may reference the environment as ${NAME} (fatal when unset) or
+# ${NAME:-default}. Secret keys should be supplied through their GOLOG_*
+# environment override instead of being committed:
+#   GOLOG_MYSQL_DSN, GOLOG_REDIS_PASSWORD, GOLOG_S3_ACCESS_KEY,
+#   GOLOG_S3_SECRET_KEY, GOLOG_CONSOLE_TOKENS, GOLOG_CURSOR_SECRET,
+#   GOLOG_HTTP_METRICS_TOKEN, GOLOG_CHUNKER_DEAD_LETTER_PREFIX,
+#   GOLOG_INDEXER_DEAD_LETTER_PREFIX.
+#
+# This file is a DEVELOPMENT configuration: it points at the docker-compose
+# infrastructure of deploy/docker-compose.yml and contains example secrets.
+
+# Roles served by this process (docs/decisions.md D-10). One of:
+# collector, chunker, indexer, compactor, retention, query, or "all".
+# A production deployment runs several processes with disjoint roles.
+roles: all
+
+node:
+  # Snowflake node id lease owner and usage_hourly.node_id. Must be unique among
+  # running processes. Default: "<hostname>-<pid>". Override per replica
+  # (stateful set ordinal, container hostname, ...).
+  id: ""
+
+http:
+  # Listen address of the single HTTP server (API, UI, /healthz, /readyz,
+  # /metrics). Use ":8080" behind a load balancer.
+  listen: ":8080"
+  read_header_timeout: 10s
+  # read_timeout bounds reading a request body. The Collector rejects bodies
+  # above ingest.limits.max_compressed_bytes anyway.
+  read_timeout: 30s
+  # write_timeout MUST stay 0 when the query role is enabled: Live Tail is an
+  # SSE stream and a write deadline would cut it off after that long.
+  write_timeout: 0
+  idle_timeout: 120s
+  # shutdown_timeout bounds the graceful shutdown (HTTP drain + buffer/final
+  # flush).
+  shutdown_timeout: 30s
+  # In-process TLS (optional; production usually terminates TLS at the LB).
+  tls_cert: ""
+  tls_key: ""
+  # Console/query API tokens (docs/architecture.md §8). Every token grants full
+  # console access. Prefer GOLOG_CONSOLE_TOKENS (comma separated) or a mounted
+  # tokens file in production.
+  console_tokens: ["dev-console-token-change-me"]
+  # File with one token per line; lines starting with '#' are ignored.
+  console_tokens_file: ""
+  # Development only: disables console authentication. Never in production.
+  auth_disabled: false
+  # Protects the operations endpoints (docs/operations.md §5): when set, /metrics
+  # and the detailed /readyz require "Authorization: Bearer <metrics_token>";
+  # /healthz stays open and an anonymous /readyz answers only the aggregate
+  # status. Empty = open (development). Prefer GOLOG_HTTP_METRICS_TOKEN.
+  metrics_token: ""
+
+mysql:
+  # go-sql-driver/mysql DSN. The application account needs DML rights only
+  # (docs/storage.md §4.2). charset/timeouts are merged by the server.
+  dsn: "root:golog@tcp(127.0.0.1:13306)/golog?parseTime=false"
+  # "mysql" (development/CI) or "goldendb" (production).
+  dialect: mysql
+  max_open_conns: 32
+  max_idle_conns: 16
+  conn_max_lifetime: 30m
+  conn_max_idle_time: 5m
+
+redis:
+  # One address = standalone, master_name = sentinel, several = cluster
+  # (docs/decisions.md D-13/D-14). Redis must run with AOF enabled
+  # (appendfsync everysec) and maxmemory-policy noeviction in production.
+  addrs: ["127.0.0.1:16379"]
+  username: ""
+  password: ""
+  db: 0
+  master_name: ""
+  tls: false
+  # Prefix of every goLogs key. Use "golog:test:<task>:" in tests.
+  prefix: "golog:"
+  # Blocking XREADGROUP calls hold one connection per (partition, group); the
+  # server raises the effective pool to consumers+16 when this is smaller.
+  pool_size: 64
+  dial_timeout: 5s
+  read_timeout: 5s
+  write_timeout: 5s
+
+s3:
+  # S3-compatible endpoint WITHOUT scheme, e.g. "s3.internal:9000".
+  endpoint: "127.0.0.1:19090"
+  access_key: "golog"
+  secret_key: "gologsecret"
+  region: "us-east-1"
+  use_ssl: false
+  # Path-style addressing is required by most self-hosted stores (MinIO, Ceph,
+  # adobe/s3mock).
+  path_style: true
+  # Single bucket holding every log/span segment (docs/storage.md §5).
+  bucket: "golog"
+  # Optional extra PEM bundle for a private CA (use_ssl only).
+  ca_file: ""
+  # Development only: skip TLS verification / create the bucket at startup.
+  insecure_skip_verify: false
+  create_bucket: true
+  timeout: 60s
+  max_retries: 3
+  # Idle connection pool per S3 host. 0 means "unset": the server computes
+  # max(64, query.global_concurrency) so the process-wide cold-read gate fits in
+  # the pool (a smaller pool makes every range GET pay a reconnect/TLS
+  # handshake, docs/perf-design.md §3 Q2).
+  max_idle_conns_per_host: 0
+  # Multipart layout of an upload whose size is known (compaction / chunk
+  # segments, docs/perf-design.md §4 C1 item 5): parts of upload_part_size are
+  # uploaded upload_concurrency at a time. An object of at most one part keeps
+  # the single PUT, so small objects are unaffected. 0 leaves the minio-go
+  # default (16MiB / 4). An explicit part size must be in [5MiB,5GiB].
+  upload_part_size: "16MiB"
+  upload_concurrency: 4
+
+buffer:
+  # DurableBuffer: Redis Streams partitions (docs/architecture.md §3.1).
+  partitions: 16
+  # Consumer groups created per partition (one per downstream role).
+  groups: [chunker, indexer]
+  # Minimum idle time before a pending entry is claimed during recovery
+  # (0 is safe: the partition lease guarantees the previous consumer is gone).
+  claim_min_idle: 0
+  # How often entries acknowledged by every consumer group are trimmed away
+  # (XTRIM MINID to the lowest group floor). The trimmer runs in every process
+  # that owns the buffer; it is idempotent.
+  trim_interval: 60s
+  # EMERGENCY hard cap on entries per stream, applied by the trimmer with
+  # XTRIM MAXLEN (never on XADD: MAXLEN would drop unconsumed entries).
+  # 0 = derive 2 × ingest.max_partition_len, negative = no cap. It must exceed
+  # ingest.max_partition_len so the collector's backpressure fires first; if it
+  # ever drops an entry a group has not acknowledged, an ERROR is logged and
+  # golog_buffer_hard_trim_unacked_dropped_total is incremented.
+  max_len_approx: 0
+  # R1 payload compression of stream entries (docs/perf-design.md §5). The
+  # default is none: raw NDJSON, the pre-R1 format. Enable zstd only after
+  # validating the ratio with golog_buffer_payload_bytes_total{stage=raw|stored}
+  # and the CPU cost on real logs (synthetic text compresses far better).
+  # Consumers always decode zstd, so mixed raw/zstd streams are read correctly;
+  # a rolling upgrade should restart the consumers first, then the collectors.
+  # compression: zstd
+  # Only payloads at least this large are compressed (small batches are not worth
+  # the CPU). 0 means the default 4096.
+  # compress_min_bytes: 4096
+  # zstd level 1..9, mapped to the klauspost speed tiers (1 = fastest, default).
+  # zstd_level: 1
+  # R2 hot-stream split (docs/perf-design.md §5, docs/operations.md "hot_split"):
+  # the collector writes the hot subset of every entry (logs at or above the
+  # service's hot_min_level and every span) to a second stream "hot:{p}" in the
+  # same MULTI/EXEC, and the indexer group reads only that stream instead of the
+  # full payload. Cuts the indexer's read/parse volume by ~20-50x and lets the
+  # full stream be trimmed even while the indexer is behind. Default false.
+  # Switching the value requires draining the indexer group of the stream you
+  # are leaving first: the indexer refuses to start (ErrStreamModeSwitch) while
+  # that group still has pending or lagging entries.
+  # hot_split: false
+  # Emergency hard cap of the hot stream in entries, applied by the trimmer with
+  # XTRIM MAXLEN (0 = same as max_len_approx, negative = no cap). The hot stream
+  # only holds the few percent of records the indexer indexes.
+  # hot_max_len_approx: 0
+
+# Time zone of the day tables and hour segment buckets (docs/decisions.md D-07).
+# Immutable after the first start (recorded in sys_meta).
+bucket_tz: "Asia/Shanghai"
+
+retention:
+  # Hot (relational day tables) retention in days.
+  hot_days: 15
+  # Cold (S3 segments) retention in days (docs/decisions.md D-15).
+  cold_days: 180
+  # Lowest level written to the hot tables; the rest is cold-only.
+  hot_min_level: WARN
+  # Janitor sweep interval and the grace period during which a compacted
+  # source object is still readable.
+  janitor_interval: 1h
+  janitor_grace_period: 1h
+  # How often the future hot day tables are checked (docs/storage.md §4.2).
+  ddl_watch_interval: 1h
+  ddl_lookahead_days: 3
+
+ingest:
+  limits:
+    max_compressed_bytes: 4194304     # 4 MiB request body (docs/protocol.md §1.1)
+    max_decompressed_bytes: 16777216  # 16 MiB after gzip (zip-bomb guard)
+    max_records_per_batch: 5000
+    max_msg_bytes: 32768
+    max_stack_bytes: 32768
+    max_fields: 64
+    max_fields_bytes: 16384
+    max_field_name_bytes: 64
+    max_logger_bytes: 255
+    max_thread_bytes: 128
+    max_caller_bytes: 255
+    max_name_bytes: 255
+    max_status_message_bytes: 512
+    max_service_name_bytes: 128
+    max_instance_name_bytes: 128
+    max_resource_field_bytes: 255
+    # Event times outside [recv - ts_past_skew, recv + ts_future_skew] are
+    # corrected to the receive time and flagged ts_skewed (docs/decisions.md D-07).
+    ts_future_skew: 5m
+    ts_past_skew: 24h
+  # Hot services whose records are spread over all partitions by hashing
+  # (service, instance) instead of service only.
+  spread_services: []
+  # Per-partition entry count above which the collector answers 429
+  # backpressure (negative disables the check).
+  max_partition_len: 50000
+  # Distinct service names one application may register (422 for a new name
+  # beyond it). Bounds the usage rows, the catalog cache and the metadata rows
+  # an abusive or buggy client can create (R1-004).
+  max_services_per_app: 500
+  # Process-wide budget of concurrently ingested request bytes; requests that do
+  # not fit are answered 429 backpressure+Retry-After (R1-010). 0 = default
+  # (256MiB), negative disables the limiter.
+  max_inflight_bytes: "256MiB"   # 负数（如 -1）= 关闭限流；0 = 默认 256MiB
+  # Target NDJSON payload size of one buffer entry (must be <= 4 MiB).
+  entry_target_bytes: "3MiB"
+  # R2 micro-batching (docs/perf-design.md §5 R2 item 2): merge concurrent appends
+  # of the same (partition, kind, service) into one buffer entry within this
+  # window, which lowers the XADD/XREADGROUP/XACK command count. Every request
+  # still waits for the merged append (202 = durably buffered), so the window is
+  # pure added ingest latency; 0 disables it (default) and every entry is
+  # appended directly. Maximum accepted: 50ms.
+  group_commit_window: 0
+  # Payload size the coalescer merges up to (0 = entry_target_bytes, must be
+  # <= 4MiB). Counts the entry payload plus its hot subset.
+  group_commit_max_bytes: 0
+  # Feature switches (all default on).
+  tail_enabled: true
+  rate_limit_enabled: true
+  quota_enabled: true
+  backpressure_enabled: true
+  # Redis used_memory/maxmemory ratio above which backpressure is applied.
+  backpressure_memory_ratio: 0.85
+  stats_ttl: 1s
+
+chunker:
+  # Seal a segment when its NDJSON reaches this size or its oldest entry is
+  # segment_max_age old (docs/architecture.md §3).
+  segment_target_raw_bytes: "64MiB"
+  segment_max_age: 5m
+  # Target uncompressed size of one glseg block (must be <= segment target).
+  block_raw_bytes: "1MiB"
+  # Total NDJSON held by open segment builders before the largest is sealed.
+  max_open_raw_bytes: "512MiB"
+  # Builders kept open per partition. Each one costs builder_overhead_bytes of
+  # fixed memory on top of its NDJSON, so this is the second memory valve: beyond
+  # it the oldest builder is sealed early (R1-029).
+  max_open_builders: 4000
+  # Estimated fixed memory of one builder (chunk buffer, id set, row refs, glseg
+  # builder). max_open_builders × this is the per-partition overhead budget.
+  builder_overhead_bytes: "64KiB"
+  # Backpressure while commits fail: once this many builders wait for their
+  # retry (or their spool files exceed max_pending_spool_bytes) the partition
+  # worker stops reading new entries, so an S3/manifest outage becomes
+  # backpressure instead of unbounded memory growth (R1-003).
+  max_pending_builders: 256
+  max_pending_spool_bytes: "4GiB"
+  # Object prefix of quarantined payloads. A buffer entry the chunker can never
+  # decode is written below
+  # <prefix>/chunker/<kind>/dt=<yyyymmdd>/p<n>/<entry-id>-<reason>.ndjson before
+  # it is acknowledged (R1-016); the Compactor's orphan GC never scans it, and it
+  # has no retention of its own. The HotIndexer uses the same tree with stage
+  # "indexer".
+  dead_letter_prefix: "dlq/"
+  read_batch: 64
+  read_block: 500ms
+  # Per-partition consumer lease TTL (renewed every TTL/3).
+  lease_ttl: 30s
+  upload_retries: 5
+  upload_backoff: 500ms
+  # Spool directory of encoded segments before upload ("" = OS temp dir).
+  temp_dir: ""
+
+indexer:
+  # Hot table insert batching (rows or age of the oldest row).
+  batch_rows: 2000
+  batch_wait: 100ms
+  read_batch: 64
+  read_block: 500ms
+  lease_ttl: 30s
+  # Caches the per-service hot_min_level.
+  level_cache_ttl: 30s
+  # Retry backoff while a day table is missing (docs/storage.md §4.4).
+  initial_backoff: 1s
+  max_backoff: 30s
+  # Object prefix of quarantined payloads (same tree as chunker.dead_letter_prefix,
+  # stage "indexer"). The sink is always wired: an entry that can never be
+  # indexed is made durable there before it is acknowledged, which is why the
+  # indexer role requires s3.* like the chunker (R1-016).
+  dead_letter_prefix: "dlq/"
+  # A hot day table that stays missing blocks the partition (the buffer cannot be
+  # trimmed, ingest eventually back-pressures). After missing_table_skip_after
+  # the indexer skips the rows of that table, records the skipped receive-time
+  # interval in sys_meta (hot_gap:*) and moves on; the data is safe in S3 and is
+  # replayed with `golog-server backfill-hot --gaps` once the DBA created the
+  # table (K-01). Set missing_table_skip: false to retry forever instead.
+  missing_table_skip: true
+  missing_table_skip_after: 30m
+
+compactor:
+  # Merge groups of at least min_segments segments into one (or a few) larger
+  # segments, at most max_merged_raw_bytes each (docs/glseg.md §7).
+  min_segments: 2
+  max_merged_raw_bytes: "256MiB"
+  settle_after: 10m
+  interval: 5m
+  batch_limit: 500
+  block_raw_bytes: "1MiB"
+  # Orphan objects not referenced by the manifest are deleted after this age.
+  orphan_age: 2h
+  gc_interval: 6h
+  lease_ttl: 30s
+  temp_dir: ""
+  # C1 merge pipeline (docs/perf-design.md §4):
+  #   workers               merges of different groups/splits run concurrently
+  #   read_ahead            source segments opened ahead of the builder
+  #   read_concurrency      block batches of one source fetched/decoded in parallel
+  #   whole_read_max_bytes  sources up to this stored size are fetched with ONE GET
+  #   max_inflight_raw_bytes memory budget of the running merges: a split reserves
+  #                          its uncompressed size (a split bigger than the budget
+  #                          runs alone); default = max_merged_raw_bytes
+  workers: 2
+  read_ahead: 3
+  read_concurrency: 4
+  whole_read_max_bytes: "16MiB"
+  max_inflight_raw_bytes: "256MiB"
+  # C2 tiered (open-hour) compaction (docs/perf-design.md §4):
+  #   early_merge         while a receive hour is still open, merge a group with
+  #                       at least early_min_segments level-0 segments into one
+  #                       level-1 segment, so the most frequently queried hour
+  #                       holds ~early_min_segments instead of ~12 segments.
+  #                       Costs one extra rewrite of the recent hour; off by
+  #                       default. The closed hour is still merged once (level 2).
+  #   early_min_segments  level-0 segments that trigger an early merge
+  #   early_age           minimum age of the OLDEST level-0 segment of the group
+  early_merge: false
+  early_min_segments: 6
+  early_age: 20m
+
+query:
+  timeout: 30s
+  scan_budget_bytes: "5GiB"
+  scan_budget_segments: 5000
+  # HMAC secret of the pagination cursors. Required for the query role, must be
+  # identical on every query node. Prefer GOLOG_CURSOR_SECRET.
+  cursor_secret: "dev-cursor-secret-change-me-0123456789"
+  cursor_ttl: 15m
+  seal_lag: 5m
+  tail_buffer: 128
+  watch_ttl: 30s
+  watch_renew_interval: 10s
+  heartbeat_interval: 15s
+  # Per-write timeout of a Live Tail SSE stream. Every write+flush gets a fresh
+  # deadline, so a stalled client times out (and releases its Pub/Sub
+  # subscription) while a healthy idle stream keeps writing its 15s heartbeats.
+  stream_write_timeout: 30s
+  # Concurrent Live Tail streams served by this node. Beyond it the stream
+  # endpoint answers 503 TOO_MANY_STREAMS with Retry-After.
+  max_streams: 256
+  # Bounded concurrency and footer cache of the cold-path readers.
+  concurrency: 32
+  # Q1 cold block-read pipeline (docs/perf-design.md §3 Q1):
+  # initial_window is the slow-start window (in-flight block GET units) a query
+  # starts with; it grows by one per completed fetch up to concurrency. It
+  # replaces the single-block probe of the old batch scan. Must be >= 1 and
+  # <= concurrency.
+  initial_window: 2
+  # Block decoding runs in its own pool and holds no I/O slot, so a slow decode
+  # never blocks the range GETs. 0 means GOMAXPROCS.
+  decode_concurrency: 0
+  # Largest unused gap between two adjacent blocks of one segment that are still
+  # fetched with ONE ranged GET. Raising it trades bytes for round trips: S3
+  # first-byte latency dominates the transfer of a few hundred KiB, so verify
+  # against real S3 before going above the 64KiB default.
+  coalesce_gap_bytes: "64KiB"
+  # Hedged block GETs (optional, default off): a block GET unit that has not
+  # returned after hedge_after gets ONE duplicate range GET, first success wins
+  # and the loser is cancelled. At most 5% of the block units of a query are
+  # hedged; every attempt still takes a per-query and a global slot, so hedging
+  # can never exceed the configured capacity. 0 disables it.
+  hedge_after: 0s
+  # Process-wide cold-read gate (docs/perf-design.md §3 Q2): ONE gate shared by
+  # the log and the span cold reader, so K concurrent queries no longer put
+  # K x concurrency range GETs in flight. Default 4 x concurrency (128);
+  # global_concurrency: 0 disables the gate and keeps only the per-query bound.
+  # global_reserved slots are usable ONLY by point lookups (GET /logs/{id}) and
+  # trace details, so a broad search can never starve them. global_reserved must
+  # be smaller than global_concurrency, and concurrency must not exceed it.
+  global_concurrency: 128
+  global_reserved: 16
+  # How long one cold read waits for a global slot; beyond it the query fails
+  # with 429 QUERY_BUSY (Retry-After: 1) instead of queueing unboundedly.
+  # 0 waits until the request context ends.
+  queue_timeout: 5s
+  footer_cache_size: 2048
+  # Footer 缓存的估算堆内存上限（满载 Bloom 的单个 footer 可达 2-3MiB，仅按条数无法界定内存）。
+  # F2（docs/perf-design.md §2）：该上限现在只界定**摘要层**（meta、块表、段级 trace bloom），
+  # 同样内存可缓存的分段数约为整 footer 缓存的 5~10 倍；两层都用抗扫描的 SLRU
+  # （probation 20% / protected 80%），一次 2.4k 分段的 trace 详情扫描不会冲刷热集合。
+  footer_cache_bytes: "256MiB"
+  # F2：索引层（段级 token bloom + 各块 trace bloom）独立预算，懒加载：
+  # 摘要层未携带时按 off/len 用一次 Range GET 取所需 bloom（单飞、走同一读取闸）。
+  footer_index_cache_bytes: "128MiB"
+  # F2：后台把最近 footer_warm_window 内已提交分段的摘要层预热（0 关闭），
+  # 之后每 footer_warm_interval 增量拉取 created/updated 水位之后的新分段（含合并产物）。
+  # 并发 4，PriorityNormal，闸忙时退避，绝不阻塞查询或让启动失败。
+  footer_warm_window: "6h"
+  footer_warm_concurrency: 4
+  footer_warm_interval: 60s
+  # F2：可选本地盘 L2（默认关闭，空字符串即关闭）。分段不可变，每个 segment_id 一个文件，
+  # 内容为已校验的 footer+trailer 原始字节；重启后内存未命中先读盘，再回源 S3。
+  # 盘上文件按 mtime LRU 淘汰到 footer_disk_cache_bytes（默认 2GiB）。
+  footer_disk_cache_dir: ""
+  footer_disk_cache_bytes: "2GiB"
+  # A cold point lookup (GET /logs/{id}, log context) reads at most this many
+  # segment footers when the hour is not compacted yet; beyond it it fails
+  # instead of reading every segment of the hour.
+  max_lookup_footer_reads: 32
+  # Span caps of a trace detail (docs/api.md §4): one cold trace lookup collects
+  # at most max_spans_per_trace spans and one hot day-table ByTrace query loads
+  # at most max_by_trace_spans rows. Past the cap the detail is marked
+  # incomplete with the spans_truncated warning.
+  max_spans_per_trace: 50000
+  max_by_trace_spans: 50000
+  # Rows one hot keyword query may read from one day table before it stops and
+  # reports scan_truncated (GoldenDB has no portable execution-time limit, so the
+  # scan is a keyset scan with a row budget; incremented counter
+  # golog_hot_scan_truncated_total{table}, R1-017).
+  max_keyword_scan_rows: 20000
+  # Largest accepted page limit of /logs and /traces. The effective limit is
+  # min(this, 1000): the domain validators stop at the hard cap, so larger values
+  # are rejected at startup.
+  max_limit: 1000
+  # Query window limits (docs/api.md §2). Retention bounds (hot_days/cold_days)
+  # and hot_min_level come from the retention section.
+  window:
+    hot_keyword: 24h
+    cold: 24h
+    cold_no_service: 6h
+    trace_id: 24h
+    trace_list: 168h   # 7d
+    trace_detail: 24h
+    stats: 744h        # 31d
+    context: 5m
+
+logging:
+  # debug, info, warn or error.
+  level: info
+  # JSON is recommended in production; text is easier during development.
+  json: false

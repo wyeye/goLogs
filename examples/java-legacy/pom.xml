@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <!--
+    Spring Boot 2.7 / Java 8 bytecode: proves the legacy starter
+    (golog-spring-boot2-starter, golog-servlet-javax) still works. The e2e runs
+    this jar with the JDK 8 runtime (/usr/lib/jvm/java-8-openjdk-amd64).
+  -->
+  <parent>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-parent</artifactId>
+    <version>2.7.18</version>
+    <relativePath/>
+  </parent>
+
+  <groupId>cn.wyeye.golog.examples</groupId>
+  <artifactId>java-legacy</artifactId>
+  <version>1.0.0</version>
+  <name>goLogs example - java-legacy</name>
+  <description>
+    Spring Boot 2.7 / Java 8 service instrumented with
+    golog-spring-boot2-starter; one endpoint that calls the java-gateway.
+  </description>
+
+  <properties>
+    <java.version>1.8</java.version>
+    <!-- Compile with JDK 17 but emit Java 8 bytecode for the JDK 8 runtime. -->
+    <maven.compiler.release>8</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <golog.version>0.1.0-SNAPSHOT</golog.version>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-web</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>cn.wyeye.golog</groupId>
+      <artifactId>golog-spring-boot2-starter</artifactId>
+      <version>${golog.version}</version>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-maven-plugin</artifactId>
+      </plugin>
+    </plugins>
+  </build>
+</project>

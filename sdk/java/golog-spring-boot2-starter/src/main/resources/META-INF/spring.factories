@@ -1,0 +1,17 @@
+# Spring Boot 2.7 still reads EnableAutoConfiguration from spring.factories; the
+# AutoConfiguration.imports file above is the Boot 2.7+/3.x mechanism. Both are
+# shipped so the same jar works with 2.7 and with applications that use the
+# legacy mechanism.
+org.springframework.boot.autoconfigure.EnableAutoConfiguration=\
+cn.wyeye.golog.spring.boot2.GologAutoConfiguration,\
+cn.wyeye.golog.spring.boot2.GologInactiveAutoConfiguration,\
+cn.wyeye.golog.spring.boot2.GologWebAutoConfiguration,\
+cn.wyeye.golog.spring.boot2.GologLogbackAutoConfiguration,\
+cn.wyeye.golog.spring.boot2.GologLog4j2AutoConfiguration,\
+cn.wyeye.golog.spring.boot2.GologRestTemplateAutoConfiguration,\
+cn.wyeye.golog.spring.boot2.GologWebClientAutoConfiguration,\
+cn.wyeye.golog.spring.boot2.GologFeignAutoConfiguration,\
+cn.wyeye.golog.spring.boot2.GologOkHttpAutoConfiguration,\
+cn.wyeye.golog.spring.boot2.GologAsyncAutoConfiguration,\
+cn.wyeye.golog.spring.boot2.GologAopAutoConfiguration,\
+cn.wyeye.golog.spring.boot2.GologEndpointAutoConfiguration

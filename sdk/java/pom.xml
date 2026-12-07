@@ -1,0 +1,343 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  goLogs Java SDK - parent/aggregator POM.
+
+  Modules are plain Maven modules; adding a module only requires a
+  <module> entry here and (optionally) a dependencyManagement entry below.
+  All versions are property driven so a later module (servlet filters,
+  Spring Boot starters) can pin its own framework version without touching
+  the existing modules.
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <groupId>cn.wyeye.golog</groupId>
+  <artifactId>golog-parent</artifactId>
+  <version>0.1.0-SNAPSHOT</version>
+  <packaging>pom</packaging>
+
+  <name>goLogs Java SDK</name>
+  <description>goLogs Collector SDK for Java: core, logback, log4j2, log4j 1.x, servlet filters, Spring Boot starters, and golog-all</description>
+  <url>https://github.com/wyeye/goLogs</url>
+
+  <licenses>
+    <license>
+      <name>Apache License, Version 2.0</name>
+      <url>https://www.apache.org/licenses/LICENSE-2.0.txt</url>
+      <distribution>repo</distribution>
+    </license>
+  </licenses>
+
+  <developers>
+    <developer>
+      <id>wyeye</id>
+      <name>wyeye</name>
+      <url>https://github.com/wyeye</url>
+    </developer>
+  </developers>
+
+  <scm>
+    <connection>scm:git:https://github.com/wyeye/goLogs.git</connection>
+    <developerConnection>scm:git:ssh://git@github.com/wyeye/goLogs.git</developerConnection>
+    <url>https://github.com/wyeye/goLogs</url>
+    <tag>HEAD</tag>
+  </scm>
+
+  <modules>
+    <module>golog-core</module>
+    <module>golog-logback</module>
+    <module>golog-log4j2</module>
+    <module>golog-log4j1</module>
+    <module>golog-servlet-javax</module>
+    <module>golog-servlet-jakarta</module>
+    <module>golog-spring-boot2-starter</module>
+    <module>golog-spring-boot3-starter</module>
+    <!-- single shaded jar for vendored/WEB-INF-lib deployments -->
+    <module>golog-all</module>
+  </modules>
+
+  <properties>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
+
+    <!-- Bytecode target: Java 8. Compiled with JDK 8+ (compiled with the release flag on JDK 9+). -->
+    <java.release>8</java.release>
+
+    <junit.version>5.10.2</junit.version>
+    <logback.version>1.2.13</logback.version>
+    <log4j.version>2.21.1</log4j.version>
+    <!-- Legacy log4j 1.x: compiled against 1.2.17, only APIs from 1.2.11 on. -->
+    <log4j1.version>1.2.17</log4j1.version>
+
+    <!-- Web integration modules. The Spring Boot BOMs are imported in the
+         starter modules themselves (never globally). -->
+    <servlet.javax.version>4.0.1</servlet.javax.version>
+    <servlet.jakarta.version>6.0.0</servlet.jakarta.version>
+    <spring5.version>5.3.31</spring5.version>
+    <spring6.version>6.1.6</spring6.version>
+    <spring.boot2.version>2.7.18</spring.boot2.version>
+    <spring.boot3.version>3.2.5</spring.boot3.version>
+    <tomcat9.version>9.0.87</tomcat9.version>
+    <tomcat10.version>10.1.20</tomcat10.version>
+    <!-- feign-core 13.x is compiled for Java 8, so both starters can use it. -->
+    <feign.version>13.2.1</feign.version>
+    <okhttp.version>4.12.0</okhttp.version>
+
+    <maven.compiler.version>3.13.0</maven.compiler.version>
+    <maven.shade.version>3.5.0</maven.shade.version>
+    <maven.surefire.version>3.2.5</maven.surefire.version>
+    <maven.source.version>3.3.1</maven.source.version>
+    <maven.javadoc.version>3.11.2</maven.javadoc.version>
+    <maven.gpg.version>3.2.7</maven.gpg.version>
+    <central.publishing.version>0.12.0</central.publishing.version>
+    <central.autoPublish>true</central.autoPublish>
+  </properties>
+
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>cn.wyeye.golog</groupId>
+        <artifactId>golog-core</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>cn.wyeye.golog</groupId>
+        <artifactId>golog-logback</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>cn.wyeye.golog</groupId>
+        <artifactId>golog-log4j2</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>cn.wyeye.golog</groupId>
+        <artifactId>golog-log4j1</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>cn.wyeye.golog</groupId>
+        <artifactId>golog-servlet-javax</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>cn.wyeye.golog</groupId>
+        <artifactId>golog-servlet-jakarta</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>cn.wyeye.golog</groupId>
+        <artifactId>golog-spring-boot2-starter</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>cn.wyeye.golog</groupId>
+        <artifactId>golog-spring-boot3-starter</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>cn.wyeye.golog</groupId>
+        <artifactId>golog-all</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+
+      <!-- Servlet API (provided by the container). -->
+      <dependency>
+        <groupId>javax.servlet</groupId>
+        <artifactId>javax.servlet-api</artifactId>
+        <version>${servlet.javax.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>jakarta.servlet</groupId>
+        <artifactId>jakarta.servlet-api</artifactId>
+        <version>${servlet.jakarta.version}</version>
+      </dependency>
+
+      <dependency>
+        <groupId>com.squareup.okhttp3</groupId>
+        <artifactId>okhttp</artifactId>
+        <version>${okhttp.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>io.github.openfeign</groupId>
+        <artifactId>feign-core</artifactId>
+        <version>${feign.version}</version>
+      </dependency>
+
+      <dependency>
+        <groupId>org.junit.jupiter</groupId>
+        <artifactId>junit-jupiter</artifactId>
+        <version>${junit.version}</version>
+        <scope>test</scope>
+      </dependency>
+      <dependency>
+        <groupId>ch.qos.logback</groupId>
+        <artifactId>logback-classic</artifactId>
+        <version>${logback.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.apache.logging.log4j</groupId>
+        <artifactId>log4j-core</artifactId>
+        <version>${log4j.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.apache.logging.log4j</groupId>
+        <artifactId>log4j-api</artifactId>
+        <version>${log4j.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>log4j</groupId>
+        <artifactId>log4j</artifactId>
+        <version>${log4j1.version}</version>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+
+  <build>
+    <pluginManagement>
+      <plugins>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-compiler-plugin</artifactId>
+          <version>${maven.compiler.version}</version>
+          <configuration>
+            <!-- JDK 9+: the release flag both targets 8 and rejects Java 9+ APIs.
+                 JDK 8: source/target 8 (see the jdk8 profile below). -->
+            <source>${java.release}</source>
+            <target>${java.release}</target>
+            <encoding>${project.build.sourceEncoding}</encoding>
+          </configuration>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-surefire-plugin</artifactId>
+          <version>${maven.surefire.version}</version>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-jar-plugin</artifactId>
+          <version>3.4.1</version>
+        </plugin>
+      </plugins>
+    </pluginManagement>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-compiler-plugin</artifactId>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+      </plugin>
+    </plugins>
+  </build>
+
+  <profiles>
+    <profile>
+      <!-- On JDK 9+ compile with the release flag so Java 9+ APIs are rejected. -->
+      <id>jdk9plus</id>
+      <activation>
+        <jdk>[9,)</jdk>
+      </activation>
+      <properties>
+        <maven.compiler.release>${java.release}</maven.compiler.release>
+      </properties>
+    </profile>
+    <profile>
+      <!-- JDK 8 javac has no release flag; source/target is enough there
+           because the JDK 8 bootclasspath already hides newer APIs. -->
+      <id>jdk8</id>
+      <activation>
+        <jdk>1.8</jdk>
+      </activation>
+      <properties>
+        <maven.compiler.source>${java.release}</maven.compiler.source>
+        <maven.compiler.target>${java.release}</maven.compiler.target>
+      </properties>
+    </profile>
+    <profile>
+      <!-- Test against logback 1.4.x (requires JDK 11+ to run). -->
+      <id>logback14</id>
+      <properties>
+        <logback.version>1.4.14</logback.version>
+      </properties>
+    </profile>
+    <profile>
+      <!-- Maven Central release profile: attaches sources + javadoc jars, signs
+           artifacts with GPG, and publishes via Sonatype Central Portal.
+           Verify locally without a GPG key via:
+             mvn -B -Prelease -Dgpg.skip=true verify -->
+      <id>release</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-source-plugin</artifactId>
+            <version>${maven.source.version}</version>
+            <executions>
+              <execution>
+                <id>attach-sources</id>
+                <phase>package</phase>
+                <goals>
+                  <goal>jar-no-fork</goal>
+                </goals>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-javadoc-plugin</artifactId>
+            <version>${maven.javadoc.version}</version>
+            <configuration>
+              <doclint>none</doclint>
+              <quiet>true</quiet>
+              <source>${java.release}</source>
+            </configuration>
+            <executions>
+              <execution>
+                <id>attach-javadocs</id>
+                <phase>package</phase>
+                <goals>
+                  <goal>jar</goal>
+                </goals>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-gpg-plugin</artifactId>
+            <version>${maven.gpg.version}</version>
+            <configuration>
+              <gpgArguments>
+                <arg>--pinentry-mode</arg>
+                <arg>loopback</arg>
+              </gpgArguments>
+            </configuration>
+            <executions>
+              <execution>
+                <id>sign-artifacts</id>
+                <phase>verify</phase>
+                <goals>
+                  <goal>sign</goal>
+                </goals>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.sonatype.central</groupId>
+            <artifactId>central-publishing-maven-plugin</artifactId>
+            <version>${central.publishing.version}</version>
+            <extensions>true</extensions>
+            <configuration>
+              <publishingServerId>central</publishingServerId>
+              <autoPublish>${central.autoPublish}</autoPublish>
+              <waitUntil>published</waitUntil>
+            </configuration>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
+</project>

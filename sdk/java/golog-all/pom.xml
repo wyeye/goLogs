@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>cn.wyeye.golog</groupId>
+    <artifactId>golog-parent</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+  </parent>
+
+  <artifactId>golog-all</artifactId>
+  <packaging>jar</packaging>
+  <name>goLogs Java SDK - single jar (all integrations)</name>
+  <description>
+    One self-contained jar (Java 8) with golog-core, the logback / log4j2 /
+    log4j 1.x appenders and the javax.servlet filter. For deployments that copy
+    jars into WEB-INF/lib (one file instead of two or three) and, through the
+    dependency-reduced POM, as the only Maven dependency of non-Boot / Boot 1.x
+    projects. Only goLogs classes are included; the logging backends and the
+    servlet API are still supplied by the application.
+  </description>
+
+  <dependencies>
+    <dependency>
+      <groupId>cn.wyeye.golog</groupId>
+      <artifactId>golog-core</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>cn.wyeye.golog</groupId>
+      <artifactId>golog-logback</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>cn.wyeye.golog</groupId>
+      <artifactId>golog-log4j2</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>cn.wyeye.golog</groupId>
+      <artifactId>golog-log4j1</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>cn.wyeye.golog</groupId>
+      <artifactId>golog-servlet-javax</artifactId>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-shade-plugin</artifactId>
+        <version>${maven.shade.version}</version>
+        <executions>
+          <execution>
+            <phase>package</phase>
+            <goals>
+              <goal>shade</goal>
+            </goals>
+            <configuration>
+              <!-- Replace the (empty) main artifact: the shaded jar IS the
+                   artifact users copy. -->
+              <shadedArtifactAttached>false</shadedArtifactAttached>
+              <!-- Publish a POM without the thin goLogs modules: a consumer
+                   that depends on golog-all gets exactly one jar, not the fat
+                   jar plus its five already-embedded sources. -->
+              <createDependencyReducedPom>true</createDependencyReducedPom>
+              <filters>
+                <filter>
+                  <artifact>*:*</artifact>
+                  <excludes>
+                    <exclude>META-INF/*.SF</exclude>
+                    <exclude>META-INF/*.DSA</exclude>
+                    <exclude>META-INF/*.RSA</exclude>
+                    <exclude>META-INF/MANIFEST.MF</exclude>
+                  </excludes>
+                </filter>
+              </filters>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+
+  <profiles>
+    <profile>
+      <id>release</id>
+      <build>
+        <plugins>
+          <!-- golog-all has no direct sources; let shade bundle the sources of
+               the shaded thin modules instead of attaching an empty source jar. -->
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-source-plugin</artifactId>
+            <configuration>
+              <skipSource>true</skipSource>
+            </configuration>
+          </plugin>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-javadoc-plugin</artifactId>
+            <configuration>
+              <skip>true</skip>
+            </configuration>
+          </plugin>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-jar-plugin</artifactId>
+            <executions>
+              <execution>
+                <id>attach-placeholder-javadoc</id>
+                <phase>package</phase>
+                <goals>
+                  <goal>jar</goal>
+                </goals>
+                <configuration>
+                  <classifier>javadoc</classifier>
+                  <forceCreation>true</forceCreation>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-shade-plugin</artifactId>
+            <configuration>
+              <createSourcesJar>true</createSourcesJar>
+            </configuration>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
+</project>

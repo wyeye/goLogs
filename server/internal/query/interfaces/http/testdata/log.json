@@ -1,0 +1,24 @@
+{
+  "id": "404512121657037879",
+  "ts_us": 1796443205274530.2,
+  "recv_us": 1796443205276264.2,
+  "level": "INFO",
+  "service": "order-svc",
+  "instance": "order-svc-1e54-0f09c",
+  "trace_id": "",
+  "span_id": "",
+  "logger": "com.acme.order.OrderService",
+  "thread": "http-nio-8080-exec-3",
+  "caller": "OrderService.java:96",
+  "msg": "kafka offset committed topic=order-events partition=2 offset=78671",
+  "fields": {
+    "order_id": 92854,
+    "user_id": "u-3048",
+    "latency_ms": 431,
+    "path": "/internal/health",
+    "method": "PUT",
+    "env": "prod"
+  },
+  "error": null,
+  "flags": {}
+}

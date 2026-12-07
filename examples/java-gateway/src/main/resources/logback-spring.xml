@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  java-gateway logging: console + goLogs.
+
+  The GologAppender ships every record to the Collector and mirrors the current
+  trace ids into SLF4J MDC, so %X{trace_id} works in the console pattern. The
+  starter leaves its own programmatic appender disabled (golog.appender.enabled
+  = false in application.yaml), because this file already declares one: records
+  of the earliest startup phases are then captured too.
+-->
+<configuration>
+  <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder>
+      <pattern>%d{HH:mm:ss.SSS} %-5level [%X{trace_id:-}] %logger{36} - %msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <appender name="GOLOG" class="cn.wyeye.golog.logback.GologAppender">
+    <endpoint>${GOLOG_ENDPOINT:-}</endpoint>
+    <apiKey>${GOLOG_API_KEY:-}</apiKey>
+    <service>java-gateway</service>
+    <env>${GOLOG_ENV:-dev}</env>
+    <version>1.0.0</version>
+    <minLevel>INFO</minLevel>
+    <captureCaller>always</captureCaller>
+    <flushInterval>500ms</flushInterval>
+  </appender>
+
+  <root level="INFO">
+    <appender-ref ref="CONSOLE"/>
+    <appender-ref ref="GOLOG"/>
+  </root>
+</configuration>

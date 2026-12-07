@@ -1,0 +1,24 @@
+{
+  "items": [
+    {
+      "trace_id": "928ef48cb3cf97471adbc7a8bdcd7a2f",
+      "root_service": "order-svc",
+      "root_name": "GET /api/v1/reports/{id}",
+      "start_us": 1796429172490407,
+      "duration_us": 2135178,
+      "status": "OK"
+    }
+  ],
+  "next_cursor": "eyJ2IjoxLCJrIjpbMTc5NjQyODIyMTg0MjM1NCwiZWQ0YjMzMzA3ODhmM2Q1YjlmNWRkZGZiNjRkNTYyYmIiXSwidyI6WzE3OTU5MjU0OTA0MDUwMDAsMTc5NjQ0Mzg5MDQwNTAwMF0sImYiOiI5YzkwZmEwYTk0YmZiYTYzZjBhZDUzY2QxNzMxNjA0MyIsImV4cCI6MTc5NjQ0NDc5MDQxOH0.5e9gG9OJdJYX2jEaOHoSbZoxhVBmMo5T8j7nEp9SNWQ",
+  "window": {
+    "from_us": 1795925490405000,
+    "to_us": 1796443890405000,
+    "clamped": false
+  },
+  "stats": {
+    "path": "hot",
+    "scanned_segments": 1,
+    "elapsed_ms": 9
+  },
+  "warnings": []
+}

@@ -1,0 +1,98 @@
+name: Release Java SDK (Maven Central)
+
+on:
+  push:
+    tags:
+      - "sdk/java/v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version without leading v (e.g. 0.1.0)"
+        required: true
+        type: string
+      auto_publish:
+        description: "Automatically publish after Central Portal validation"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  publish-maven-central:
+    name: Build, sign & publish to Maven Central
+    runs-on: ubuntu-latest
+    environment: maven-central
+    defaults:
+      run:
+        working-directory: sdk/java
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: Resolve version
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VERSION="${{ inputs.version }}"
+            AUTO_PUBLISH="${{ inputs.auto_publish }}"
+          else
+            VERSION="${GITHUB_REF_NAME#sdk/java/v}"
+            AUTO_PUBLISH="true"
+          fi
+          if [[ "$VERSION" == *-SNAPSHOT ]]; then
+            echo "::error::Maven Central releases cannot use SNAPSHOT version: $VERSION"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "auto_publish=$AUTO_PUBLISH" >> "$GITHUB_OUTPUT"
+
+      - name: Set Maven project version
+        run: mvn -B versions:set -DnewVersion="${{ steps.meta.outputs.version }}" -DgenerateBackupPoms=false
+
+      - name: Import GPG key
+        env:
+          GPG_KEY: ${{ secrets.MAVEN_GPG_PRIVATE_KEY }}
+        run: |
+          printf '%s\n' "$GPG_KEY" | gpg --batch --import
+
+      - name: Configure Maven Central Portal credentials
+        env:
+          CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
+          CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}
+        run: |
+          mkdir -p ~/.m2
+          cat > ~/.m2/settings.xml <<EOF
+          <settings>
+            <servers>
+              <server>
+                <id>central</id>
+                <username>${CENTRAL_USERNAME}</username>
+                <password>${CENTRAL_PASSWORD}</password>
+              </server>
+            </servers>
+          </settings>
+          EOF
+
+      - name: Build, test, sign and deploy to Maven Central
+        env:
+          MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
+        run: >-
+          mvn -B -Prelease deploy
+          -Dgpg.passphrase="${MAVEN_GPG_PASSPHRASE}"
+          -Dcentral.autoPublish="${{ steps.meta.outputs.auto_publish }}"
+
+      - name: Create GitHub Release with golog-all jar
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          JAR="golog-all/target/golog-all-${{ steps.meta.outputs.version }}.jar"
+          gh release create "${GITHUB_REF_NAME}" "$JAR" \
+            --title "Java SDK v${{ steps.meta.outputs.version }}" \
+            --generate-notes

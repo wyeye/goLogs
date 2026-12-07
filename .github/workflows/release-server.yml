@@ -1,0 +1,90 @@
+name: Release Server & Container Image
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  release-binaries:
+    name: Build static binaries & GitHub Release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache-dependency-path: server/go.sum
+
+      - name: Build embedded Web UI
+        run: make web-embed
+
+      - name: Build linux/amd64 and linux/arm64 tarballs
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          mkdir -p dist
+          for ARCH in amd64 arm64; do
+            STAGE="dist/golog-${VERSION}-linux-${ARCH}"
+            mkdir -p "$STAGE"
+            (cd server && CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" \
+              go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" \
+              -o "../${STAGE}/golog-server" ./cmd/golog-server)
+            (cd server && CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" \
+              go build -trimpath -ldflags "-s -w" \
+              -o "../${STAGE}/golog-ddl" ./cmd/golog-ddl)
+            cp deploy/golog.example.yaml LICENSE "$STAGE/"
+            tar -C dist -czf "dist/golog-${VERSION}-linux-${ARCH}.tar.gz" "golog-${VERSION}-linux-${ARCH}"
+            rm -rf "$STAGE"
+          done
+          (cd dist && sha256sum *.tar.gz > SHA256SUMS.txt)
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" dist/*.tar.gz dist/SHA256SUMS.txt \
+            --title "goLogs ${GITHUB_REF_NAME}" \
+            --generate-notes
+
+  release-docker:
+    name: Build & push GHCR container image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/metadata-action@v5
+        id: meta
+        with:
+          images: ghcr.io/wyeye/gologs
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable={{is_default_branch}}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VERSION=${{ github.ref_name }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

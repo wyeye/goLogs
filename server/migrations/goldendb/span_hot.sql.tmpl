@@ -1,0 +1,25 @@
+-- 热 span 日表模板。${YYYYMMDD} 为接收时间按 bucket_tz 的日期，由 golog-ddl 渲染。
+-- 存被采样或状态为 ERROR 的 span；全量 span 在 S3。
+CREATE TABLE IF NOT EXISTS span_hot_${YYYYMMDD} (
+  trace_id        CHAR(32)      NOT NULL,
+  span_id         CHAR(16)      NOT NULL,
+  parent_span_id  CHAR(16)      NOT NULL DEFAULT '',
+  is_root         TINYINT       NOT NULL DEFAULT 0,          -- parent_span_id = '' 时为 1
+  service         VARCHAR(128)  NOT NULL,
+  instance        VARCHAR(128)  NOT NULL DEFAULT '',
+  name            VARCHAR(255)  NOT NULL,
+  kind            TINYINT       NOT NULL DEFAULT 0,          -- 0 INTERNAL,1 SERVER,2 CLIENT,3 PRODUCER,4 CONSUMER
+  start_us        BIGINT        NOT NULL,
+  duration_us     BIGINT        NOT NULL,
+  status          TINYINT       NOT NULL DEFAULT 0,          -- 0 UNSET,1 OK,2 ERROR
+  status_message  VARCHAR(512)  NOT NULL DEFAULT '',
+  attrs           TEXT          NULL,                        -- JSON 字符串，≤16KiB
+  recv_us         BIGINT        NOT NULL,
+  flags           SMALLINT      NOT NULL DEFAULT 0,
+  PRIMARY KEY (trace_id, span_id),
+  KEY idx_start (start_us),
+  KEY idx_svc_start (service, start_us),
+  KEY idx_root_start (is_root, start_us),
+  KEY idx_status_start (status, start_us)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+-- GoldenDB：分片键/分布式表类型待 M0 spike 确定；若分片键取 trace_id，同一 trace 的 span 落同一分片。

@@ -1,0 +1,18 @@
+{
+  "id": "live-1796443908049-0",
+  "ts_us": 1796443908049000,
+  "level": "DEBUG",
+  "service": "order-svc",
+  "instance": "order-svc-1e54-0f09c",
+  "trace_id": "e5d42a0f9434a4b9a72748c5036fab5d",
+  "span_id": "81be3dcb0628beab",
+  "logger": "com.acme.order",
+  "caller": "Handler.java:88",
+  "msg": "cache lookup key=sku:10000 hit=false",
+  "fields": {
+    "latency_ms": 3,
+    "env": "prod"
+  },
+  "error": null,
+  "flags": {}
+}

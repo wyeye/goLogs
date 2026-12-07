@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Test logging configuration of GologAppenderBootstrapTest.
+
+  It reproduces the "appender declared in logback-spring.xml" setup of the
+  examples: logback starts the GologAppender while logging bootstraps, i.e.
+  BEFORE the Spring context and the starter's GologAutoConfiguration exist.
+  The appender therefore initialises the process-wide client first; the starter
+  must share it instead of re-initialising (which would close the client the
+  appender holds) — see GologAppenderBootstrapTest.
+
+  ${golog.endpoint} is a system property set by the test class before the
+  context starts, so both the appender and the starter report to the test's fake
+  Collector (Boot binds GOLOG / golog.endpoint through relaxed binding).
+-->
+<configuration>
+  <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder>
+      <pattern>%d{HH:mm:ss.SSS} %-5level [%X{trace_id:-}] %logger{36} - %msg%n</pattern>
+    </encoder>
+  </appender>
+
+  <appender name="GOLOG" class="cn.wyeye.golog.logback.GologAppender">
+    <endpoint>${golog.endpoint:-http://127.0.0.1:1}</endpoint>
+    <apiKey>itest-key</apiKey>
+    <service>bootstrap-svc</service>
+    <instance>itest-bootstrap</instance>
+    <env>dev</env>
+    <version>1.0.0</version>
+    <minLevel>INFO</minLevel>
+    <captureCaller>always</captureCaller>
+    <flushInterval>30ms</flushInterval>
+  </appender>
+
+  <root level="INFO">
+    <appender-ref ref="CONSOLE"/>
+    <appender-ref ref="GOLOG"/>
+  </root>
+</configuration>

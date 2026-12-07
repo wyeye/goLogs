@@ -1,0 +1,38 @@
+{
+  "anchor_id": "404512121657037879",
+  "scope": "instance",
+  "window": {
+    "from_us": 1796442905274530.2,
+    "to_us": 1796443505274530.2
+  },
+  "items": [
+    {
+      "id": "404511903955882717",
+      "ts_us": 1796443153370108,
+      "recv_us": 1796443153371149,
+      "level": "ERROR",
+      "service": "order-svc",
+      "instance": "order-svc-1e54-0f09c",
+      "trace_id": "",
+      "span_id": "",
+      "logger": "org.springframework.web.GatewayFilter",
+      "thread": "http-nio-8080-exec-3",
+      "caller": "OrderService.java:141",
+      "msg": "order payment timeout after retries",
+      "fields": {
+        "order_id": 23115,
+        "user_id": "u-3260",
+        "latency_ms": 858,
+        "path": "/api/v1/orders",
+        "method": "POST",
+        "env": "prod"
+      },
+      "error": {
+        "type": "java.lang.RuntimeException",
+        "message": "order payment timeout after retries",
+        "stack": "java.lang.RuntimeException: order payment timeout after retries\n\tat com.acme.common.Filter.handle(Filter.java:88)\n\tat java.base/java.lang.Thread.run(Thread.java:833)"
+      },
+      "flags": {}
+    }
+  ]
+}

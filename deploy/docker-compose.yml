@@ -1,0 +1,37 @@
+# Dev/test infrastructure: only MySQL, Redis and an S3-compatible store (the only
+# middleware allowed in production). Ports are offset to avoid clashes.
+#   docker compose -f deploy/docker-compose.yml up -d
+name: golog-dev
+services:
+  mysql:
+    image: mysql:8.0
+    command:
+      - --lower-case-table-names=1
+      - --transaction-isolation=READ-COMMITTED
+      - --max-allowed-packet=16M
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_bin
+      - --skip-log-bin
+    environment:
+      MYSQL_ROOT_PASSWORD: golog
+      MYSQL_DATABASE: golog
+    ports: ["127.0.0.1:13306:3306"]
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-pgolog"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+  redis:
+    image: redis:7
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory-policy", "noeviction"]
+    ports: ["127.0.0.1:16379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  s3:
+    image: adobe/s3mock:latest
+    environment:
+      COM_ADOBE_TESTING_S3MOCK_STORE_REGION: us-east-1
+    ports: ["19090:9090"]

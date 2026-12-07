@@ -1,0 +1,195 @@
+{
+  "properties": [
+    {
+      "name": "golog.enabled",
+      "type": "java.lang.Boolean",
+      "defaultValue": true,
+      "description": "Master switch of the goLogs starter; false disables the client, the servlet filter and every integration."
+    },
+    {
+      "name": "golog.endpoint",
+      "type": "java.lang.String",
+      "description": "Collector base URL, e.g. https://logs.example.com. The starter stays inactive when it is not set."
+    },
+    {
+      "name": "golog.api-key",
+      "type": "java.lang.String",
+      "description": "Ingest key sent as 'Authorization: Bearer <key>'."
+    },
+    {
+      "name": "golog.service",
+      "type": "java.lang.String",
+      "description": "Logical service name. Defaults to spring.application.name."
+    },
+    {
+      "name": "golog.instance",
+      "type": "java.lang.String",
+      "description": "Process/pod identity. Defaults to the host name."
+    },
+    {
+      "name": "golog.env",
+      "type": "java.lang.String",
+      "description": "Deployment environment. Defaults to the first active Spring profile."
+    },
+    {
+      "name": "golog.version",
+      "type": "java.lang.String",
+      "description": "Application version. Defaults to BuildProperties#getVersion when the build produced build-info."
+    },
+    {
+      "name": "golog.host",
+      "type": "java.lang.String",
+      "description": "Host name reported in the resource block. Defaults to the local host name."
+    },
+    {
+      "name": "golog.min-level",
+      "type": "java.lang.String",
+      "defaultValue": "INFO",
+      "description": "Records below this level are dropped (DEBUG, INFO, WARN, ERROR, FATAL)."
+    },
+    {
+      "name": "golog.batch-max-records",
+      "type": "java.lang.Integer",
+      "defaultValue": 500,
+      "description": "Maximum records per batch (1..5000)."
+    },
+    {
+      "name": "golog.batch-max-bytes",
+      "type": "java.lang.Integer",
+      "defaultValue": 1048576,
+      "description": "Maximum uncompressed bytes per batch."
+    },
+    {
+      "name": "golog.flush-interval",
+      "type": "java.time.Duration",
+      "defaultValue": "1s",
+      "description": "Maximum time a partial batch waits before it is sent."
+    },
+    {
+      "name": "golog.queue-size",
+      "type": "java.lang.Integer",
+      "defaultValue": 10000,
+      "description": "Bounded queue capacity in records; WARN and above may use a 10% reserve."
+    },
+    {
+      "name": "golog.compress",
+      "type": "java.lang.String",
+      "defaultValue": "gzip",
+      "description": "Request body encoding: gzip or none."
+    },
+    {
+      "name": "golog.timeout",
+      "type": "java.time.Duration",
+      "defaultValue": "5s",
+      "description": "Per-attempt HTTP timeout."
+    },
+    {
+      "name": "golog.max-retries",
+      "type": "java.lang.Integer",
+      "defaultValue": 5,
+      "description": "Retries per batch before it is dropped."
+    },
+    {
+      "name": "golog.max-retry-age",
+      "type": "java.time.Duration",
+      "defaultValue": "2m",
+      "description": "Age after which an undeliverable batch is dropped."
+    },
+    {
+      "name": "golog.trace-sample-ratio",
+      "type": "java.lang.Double",
+      "defaultValue": 1.0,
+      "description": "Head sampling ratio for root spans, in [0,1]."
+    },
+    {
+      "name": "golog.always-report-error-spans",
+      "type": "java.lang.Boolean",
+      "defaultValue": true,
+      "description": "Whether unsampled ERROR spans are reported anyway."
+    },
+    {
+      "name": "golog.mask-keys",
+      "type": "java.util.List<java.lang.String>",
+      "defaultValue": "password,passwd,secret,token,authorization,card",
+      "description": "Field names whose values are replaced with *** (case-insensitive). An empty list disables masking."
+    },
+    {
+      "name": "golog.capture-caller",
+      "type": "java.lang.String",
+      "defaultValue": "auto",
+      "description": "Caller capture policy: auto (WARN+), always or never."
+    },
+    {
+      "name": "golog.shutdown-hook",
+      "type": "java.lang.Boolean",
+      "defaultValue": true,
+      "description": "Whether the SDK registers its own JVM shutdown hook."
+    },
+    {
+      "name": "golog.shutdown-timeout",
+      "type": "java.time.Duration",
+      "defaultValue": "5s",
+      "description": "Time budget of the graceful flush performed when the application context closes."
+    },
+    {
+      "name": "golog.web.enabled",
+      "type": "java.lang.Boolean",
+      "defaultValue": true,
+      "description": "Whether the servlet filter is registered (servlet web applications only)."
+    },
+    {
+      "name": "golog.web.exclude-paths",
+      "type": "java.util.List<java.lang.String>",
+      "defaultValue": "/actuator/**,/health,/healthz,/readyz,/livez,/metrics,/favicon.ico,*.css,*.js,*.map,*.png,*.jpg,*.jpeg,*.gif,*.ico,*.svg,*.woff,*.woff2,*.ttf,*.eot",
+      "description": "Ant-style paths that are never traced. An explicit empty list traces every request."
+    },
+    {
+      "name": "golog.client.enabled",
+      "type": "java.lang.Boolean",
+      "defaultValue": true,
+      "description": "Master switch of every outbound integration (RestTemplate, WebClient, Feign, OkHttp)."
+    },
+    {
+      "name": "golog.client.rest-template.enabled",
+      "type": "java.lang.Boolean",
+      "defaultValue": true,
+      "description": "Add the goLogs interceptor (CLIENT spans + traceparent) to every RestTemplate."
+    },
+    {
+      "name": "golog.client.web-client.enabled",
+      "type": "java.lang.Boolean",
+      "defaultValue": true,
+      "description": "Add the goLogs exchange filter to every WebClient.Builder."
+    },
+    {
+      "name": "golog.client.feign.enabled",
+      "type": "java.lang.Boolean",
+      "defaultValue": true,
+      "description": "Register the OpenFeign RequestInterceptor and the Client capability."
+    },
+    {
+      "name": "golog.client.ok-http.enabled",
+      "type": "java.lang.Boolean",
+      "defaultValue": true,
+      "description": "Register the OkHttp interceptor bean."
+    },
+    {
+      "name": "golog.appender.enabled",
+      "type": "java.lang.Boolean",
+      "defaultValue": true,
+      "description": "Attach the logback/Log4j2 appender to the root logger programmatically."
+    },
+    {
+      "name": "golog.async.enabled",
+      "type": "java.lang.Boolean",
+      "defaultValue": true,
+      "description": "Register the TraceContext TaskDecorator and the ThreadPoolTaskExecutor customizer."
+    },
+    {
+      "name": "golog.aop.enabled",
+      "type": "java.lang.Boolean",
+      "defaultValue": true,
+      "description": "Register the @Traced aspect when AspectJ is on the classpath."
+    }
+  ]
+}

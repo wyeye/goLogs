@@ -1,0 +1,12 @@
+cn.wyeye.golog.spring.boot2.GologAutoConfiguration
+cn.wyeye.golog.spring.boot2.GologInactiveAutoConfiguration
+cn.wyeye.golog.spring.boot2.GologWebAutoConfiguration
+cn.wyeye.golog.spring.boot2.GologLogbackAutoConfiguration
+cn.wyeye.golog.spring.boot2.GologLog4j2AutoConfiguration
+cn.wyeye.golog.spring.boot2.GologRestTemplateAutoConfiguration
+cn.wyeye.golog.spring.boot2.GologWebClientAutoConfiguration
+cn.wyeye.golog.spring.boot2.GologFeignAutoConfiguration
+cn.wyeye.golog.spring.boot2.GologOkHttpAutoConfiguration
+cn.wyeye.golog.spring.boot2.GologAsyncAutoConfiguration
+cn.wyeye.golog.spring.boot2.GologAopAutoConfiguration
+cn.wyeye.golog.spring.boot2.GologEndpointAutoConfiguration

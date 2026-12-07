@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>cn.wyeye.golog</groupId>
+    <artifactId>golog-parent</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+  </parent>
+
+  <artifactId>golog-log4j1</artifactId>
+  <packaging>jar</packaging>
+  <name>goLogs Java SDK - log4j 1.x appender</name>
+  <description>
+    Appender for the legacy Apache log4j 1.2 API (1.2.11 - 1.2.17). Lets
+    applications that still ship log4j 1.x jars report to the goLogs Collector
+    by adding the appender to log4j.properties or log4j.xml, without switching
+    the logging backend. One jar instead of two when used through golog-all.
+  </description>
+
+  <dependencies>
+    <dependency>
+      <groupId>cn.wyeye.golog</groupId>
+      <artifactId>golog-core</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>cn.wyeye.golog</groupId>
+      <artifactId>golog-core</artifactId>
+      <version>${project.version}</version>
+      <type>test-jar</type>
+      <scope>test</scope>
+    </dependency>
+    <!-- provided: the host application brings its own log4j 1.x jar.
+         Built against 1.2.17; only APIs present in 1.2.11 are used. -->
+    <dependency>
+      <groupId>log4j</groupId>
+      <artifactId>log4j</artifactId>
+      <scope>provided</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+</project>

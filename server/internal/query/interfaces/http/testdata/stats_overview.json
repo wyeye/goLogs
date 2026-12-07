@@ -1,0 +1,19 @@
+{
+  "step": "1h",
+  "service": null,
+  "series": [
+    {
+      "ts_us": 1796421600000000,
+      "log_count": 11845,
+      "bytes": 9452331,
+      "warn_count": 1360,
+      "error_count": 620
+    }
+  ],
+  "window": {
+    "from_us": 1796422290405000,
+    "to_us": 1796443890405000,
+    "clamped": false
+  },
+  "warnings": []
+}

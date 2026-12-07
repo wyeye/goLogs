@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>cn.wyeye.golog</groupId>
+    <artifactId>golog-parent</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+  </parent>
+
+  <artifactId>golog-servlet-javax</artifactId>
+  <packaging>jar</packaging>
+  <name>goLogs Java SDK - servlet filter (javax.servlet, Java 8)</name>
+  <description>
+    Servlet Filter that extracts/generates the W3C trace context, creates a SERVER span,
+    mirrors the ids into MDC and exposes X-Trace-Id. For javax.servlet containers
+    (Tomcat 9, Jetty 9/10, Spring Boot 2.x). The jakarta.servlet flavour is generated
+    from this module, see golog-servlet-jakarta/generate-from-javax.sh.
+  </description>
+
+  <properties>
+    <!-- Java 8 bytecode: this module targets Boot 2.x / Tomcat 9 containers. -->
+    <java.release>8</java.release>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>cn.wyeye.golog</groupId>
+      <artifactId>golog-core</artifactId>
+    </dependency>
+
+    <!-- provided: the servlet container supplies the API at runtime. -->
+    <dependency>
+      <groupId>javax.servlet</groupId>
+      <artifactId>javax.servlet-api</artifactId>
+      <scope>provided</scope>
+    </dependency>
+
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>cn.wyeye.golog</groupId>
+      <artifactId>golog-core</artifactId>
+      <version>${project.version}</version>
+      <type>test-jar</type>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework</groupId>
+      <artifactId>spring-test</artifactId>
+      <version>${spring5.version}</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.tomcat.embed</groupId>
+      <artifactId>tomcat-embed-core</artifactId>
+      <version>${tomcat9.version}</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>ch.qos.logback</groupId>
+      <artifactId>logback-classic</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>cn.wyeye.golog</groupId>
+      <artifactId>golog-logback</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+</project>

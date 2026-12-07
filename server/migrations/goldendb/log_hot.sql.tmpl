@@ -1,0 +1,26 @@
+-- 热日志日表模板。${YYYYMMDD} 为接收时间按 bucket_tz 的日期，由 golog-ddl 渲染。
+-- 仅存 level >= hot_min_level 的日志（默认 WARN）；全量日志在 S3。
+CREATE TABLE IF NOT EXISTS log_hot_${YYYYMMDD} (
+  id             BIGINT        NOT NULL,                     -- 雪花 ID（内含接收时间）
+  ts_us          BIGINT        NOT NULL,                     -- 事件时间（已校正）
+  recv_us        BIGINT        NOT NULL,                     -- 接收时间
+  level          TINYINT       NOT NULL,                     -- 10/20/30/40/50
+  service        VARCHAR(128)  NOT NULL,
+  instance       VARCHAR(128)  NOT NULL DEFAULT '',
+  trace_id       CHAR(32)      NOT NULL DEFAULT '',
+  span_id        CHAR(16)      NOT NULL DEFAULT '',
+  logger         VARCHAR(255)  NOT NULL DEFAULT '',
+  thread         VARCHAR(128)  NOT NULL DEFAULT '',
+  caller         VARCHAR(255)  NOT NULL DEFAULT '',
+  message        TEXT          NOT NULL,                     -- ≤32KiB（截断后）
+  fields         TEXT          NULL,                         -- JSON 字符串，≤16KiB
+  error_type     VARCHAR(255)  NOT NULL DEFAULT '',
+  error_message  TEXT          NULL,
+  error_stack    TEXT          NULL,                         -- ≤32KiB（截断后）
+  flags          SMALLINT      NOT NULL DEFAULT 0,           -- bit0 ts_skewed, bit1 truncated
+  PRIMARY KEY (id),
+  KEY idx_ts (ts_us, id),
+  KEY idx_svc_ts (service, ts_us, id),
+  KEY idx_trace (trace_id, ts_us)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+-- GoldenDB：分片键/分布式表类型待 M0 spike 确定；小体量，建议单分片。
