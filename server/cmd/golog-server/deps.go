@@ -37,8 +37,11 @@ import (
 	"github.com/wyeye/goLogs/server/internal/platform/segread"
 	"github.com/wyeye/goLogs/server/internal/platform/sysinfo"
 	queryapp "github.com/wyeye/goLogs/server/internal/query/application"
+	appscope "github.com/wyeye/goLogs/server/internal/query/application/scope"
 	querydomain "github.com/wyeye/goLogs/server/internal/query/domain"
+	mcpscope "github.com/wyeye/goLogs/server/internal/query/infrastructure/scope"
 	queryhttp "github.com/wyeye/goLogs/server/internal/query/interfaces/http"
+	querymcp "github.com/wyeye/goLogs/server/internal/query/interfaces/mcp"
 	retentionapp "github.com/wyeye/goLogs/server/internal/retention/application"
 	retentionmysql "github.com/wyeye/goLogs/server/internal/retention/infrastructure/mysql"
 	retentionhttp "github.com/wyeye/goLogs/server/internal/retention/interfaces/http"
@@ -99,6 +102,10 @@ type deps struct {
 	catalogAPI *queryapp.CatalogFacade
 	tailAPI    *queryapp.TailService
 	queryHTTP  *queryhttp.Handler
+
+	// MCP (Agent-facing read-only endpoint, docs/mcp.md).
+	scopeResolver *mcpscope.Adapter
+	mcpHTTP       *querymcp.Handler
 }
 
 // newProcessLogger builds the process logger from the logging section.
@@ -671,6 +678,54 @@ func (a *App) buildQuery() error {
 	a.d.catalogAPI = catalogAPI
 	a.d.tailAPI = tailAPI
 
+	// The page API and the MCP endpoint share the same use-case instances. When
+	// MCP is enabled the instances are decorated with the token service scope:
+	// a request without a principal (the Web UI) passes straight through, so the
+	// page semantics are unchanged (docs/mcp.md §4).
+	var (
+		pageLogs    queryhttp.LogsAPI    = logsAPI
+		pageTraces  queryhttp.TracesAPI  = tracesAPI
+		pageCatalog queryhttp.CatalogAPI = catalogAPI
+	)
+	if cfg.Query.MCP.Enabled {
+		resolver, err := mcpscope.New(mcpscope.Config{
+			Applications: a.d.accessStore,
+			Services:     a.d.serviceRepo,
+			Clock:        clock,
+			Logger:       a.log,
+		})
+		if err != nil {
+			return fmt.Errorf("golog-server: mcp scope: %w", err)
+		}
+		a.d.scopeResolver = resolver
+		// Cross-application duplicate service names are only a warning: the scope
+		// is the union, so the token simply reads both (docs/mcp.md §6).
+		if err := resolver.WarnAmbiguous(a.ctx); err != nil {
+			a.log.Warn("mcp scope: cannot scan services for ambiguous names", "error", err)
+		}
+		pageLogs = appscope.NewLogs(logsAPI, resolver, a.log)
+		pageTraces = appscope.NewTraces(tracesAPI, resolver, a.log)
+		pageCatalog = appscope.NewCatalog(catalogAPI, resolver, a.log)
+
+		mcpHTTP, err := querymcp.New(querymcp.Config{
+			Tokens:          mcpTokens(cfg.Query.MCP.Tokens),
+			AuthDisabled:    cfg.HTTP.AuthDisabled,
+			AllowedOrigins:  cfg.Query.MCP.AllowedOrigins,
+			DefaultLimit:    cfg.Query.MCP.DefaultLimit,
+			MaxLimit:        cfg.Query.MaxLimit,
+			MaxResultBytes:  cfg.Query.MCP.MaxResultBytes,
+			RateLimitPerMin: cfg.Query.MCP.RateLimitPerMin,
+			QueryTimeout:    cfg.Query.Timeout.D(),
+			Version:         a.opts.Version,
+			Logger:          a.log,
+			Clock:           clock,
+		}, querymcp.Deps{Logs: pageLogs, Traces: pageTraces, Catalog: pageCatalog})
+		if err != nil {
+			return fmt.Errorf("golog-server: mcp handler: %w", err)
+		}
+		a.d.mcpHTTP = mcpHTTP
+	}
+
 	ops, err := queryhttp.NewManifestOps(a.d.manifest)
 	if err != nil {
 		return fmt.Errorf("golog-server: query ops adapter: %w", err)
@@ -684,9 +739,9 @@ func (a *App) buildQuery() error {
 		Logger:             a.log,
 		Clock:              clock,
 	}, queryhttp.Deps{
-		Logs:    logsAPI,
-		Traces:  tracesAPI,
-		Catalog: catalogAPI,
+		Logs:    pageLogs,
+		Traces:  pageTraces,
+		Catalog: pageCatalog,
 		Tail:    tailAPI,
 		Ops:     ops,
 	})
@@ -695,6 +750,21 @@ func (a *App) buildQuery() error {
 	}
 	a.d.queryHTTP = handler
 	return nil
+}
+
+// mcpTokens converts the validated query.mcp.tokens entries to the MCP handler
+// configuration.
+func mcpTokens(in []config.MCPToken) []querymcp.Token {
+	out := make([]querymcp.Token, len(in))
+	for i, tok := range in {
+		out[i] = querymcp.Token{
+			Name:     tok.Name,
+			Token:    tok.Token,
+			Apps:     append([]string(nil), tok.Apps...),
+			Services: append([]string(nil), tok.Services...),
+		}
+	}
+	return out
 }
 
 // newFooterCache builds the layered footer cache of the query role
@@ -1001,6 +1071,13 @@ func (a *App) buildHTTP() error {
 		}
 		guarded := httpx.Chain(notFoundJSON(consoleMux), httpx.ConsoleAuth(a.cfg.HTTP.ConsoleTokens, authOpts...))
 		root.Handle("/api/", guarded)
+	}
+
+	// The MCP endpoint authenticates itself with query.mcp.tokens and must not sit
+	// behind the console token middleware (docs/mcp.md §2).
+	if a.cfg.Query.MCP.Enabled && a.d.mcpHTTP != nil {
+		root.Handle(querymcp.Path, a.d.mcpHTTP)
+		a.log.Info("mcp endpoint mounted", "path", querymcp.Path, "tokens", len(a.cfg.Query.MCP.Tokens))
 	}
 
 	ui, err := web.NewHandler(web.Config{})

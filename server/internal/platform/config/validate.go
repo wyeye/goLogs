@@ -35,6 +35,15 @@ func (c *Config) InsecureWarnings() []string {
 			break
 		}
 	}
+	for _, tok := range c.Query.MCP.Tokens {
+		if strings.Contains(strings.ToLower(tok.Token), placeholderMarker) {
+			out = append(out, "query.mcp.tokens still contains the example placeholder token; generate a real token")
+			break
+		}
+	}
+	if c.Query.MCP.Enabled && c.HTTP.AuthDisabled {
+		out = append(out, "http.auth_disabled is set: the MCP endpoint accepts every request with full access")
+	}
 	if strings.Contains(strings.ToLower(c.Query.CursorSecret), placeholderMarker) {
 		out = append(out, "query.cursor_secret still contains the example placeholder secret; replace it (GOLOG_CURSOR_SECRET)")
 	}
@@ -626,6 +635,11 @@ func (c *Config) Validate() error {
 		}
 	}
 
+	// MCP endpoint (docs/mcp.md). The endpoint is off by default; its token
+	// entries are validated even when disabled so a config-check catches a broken
+	// rollout before it is switched on.
+	c.validateMCP(add)
+
 	// Logging.
 	if _, ok := kernel.ParseLevel(c.Logging.Level); !ok {
 		add("logging.level: unknown level %q (want debug/info/warn/error)", c.Logging.Level)
@@ -634,6 +648,81 @@ func (c *Config) Validate() error {
 		return nil
 	}
 	return fmt.Errorf("invalid configuration:\n  - %s", joinErrors(errs))
+}
+
+// validateMCP checks the query.mcp section (docs/mcp.md §4).
+func (c *Config) validateMCP(add func(string, ...any)) {
+	m := c.Query.MCP
+	if m.Enabled && !c.HTTP.AuthDisabled && len(m.Tokens) == 0 {
+		add("query.mcp.tokens: the MCP endpoint needs at least one token (or http.auth_disabled for development)")
+	}
+	if m.MaxResultBytes < 0 || m.MaxResultBytes > MaxMCPResultBytes {
+		add("query.mcp.max_result_bytes: must be in [0,%d], got %d", MaxMCPResultBytes, m.MaxResultBytes)
+	}
+	if m.MaxResultBytes > 0 && m.MaxResultBytes < 1024 {
+		add("query.mcp.max_result_bytes: must be >= 1024 when set, got %d", m.MaxResultBytes)
+	}
+	if m.DefaultLimit < 0 || m.DefaultLimit > MaxQueryPageLimit {
+		add("query.mcp.default_limit: must be in [1,%d], got %d", MaxQueryPageLimit, m.DefaultLimit)
+	}
+	if m.RateLimitPerMin < 0 {
+		add("query.mcp.rate_limit_per_min: must not be negative (0 disables the limit)")
+	}
+	for i, origin := range m.AllowedOrigins {
+		origin = strings.TrimSpace(origin)
+		if origin == "" {
+			add("query.mcp.allowed_origins[%d]: empty origin", i)
+			continue
+		}
+		if origin == "*" {
+			add("query.mcp.allowed_origins[%d]: \"*\" would disable the origin check; list the exact origins instead", i)
+			continue
+		}
+		if hasURLPath(origin) {
+			add("query.mcp.allowed_origins[%d]: must be an origin (scheme://host[:port]) or a host, not a URL with a path: %q", i, origin)
+		}
+	}
+	seenNames := make(map[string]bool, len(m.Tokens))
+	seenTokens := make(map[string]bool, len(m.Tokens))
+	for i, tok := range m.Tokens {
+		name := strings.TrimSpace(tok.Name)
+		if name == "" {
+			add("query.mcp.tokens[%d].name: must not be empty (it identifies the token in the audit log)", i)
+		} else if seenNames[name] {
+			add("query.mcp.tokens[%d].name: duplicate token name %q", i, name)
+		}
+		seenNames[name] = true
+
+		token := strings.TrimSpace(tok.Token)
+		switch {
+		case token == "" && strings.TrimSpace(tok.TokenFile) == "":
+			add("query.mcp.tokens[%d]: one of token or token_file is required", i)
+		case token != "" && strings.TrimSpace(tok.TokenFile) != "" && !tok.tokenResolved:
+			add("query.mcp.tokens[%d]: set only one of token and token_file", i)
+		case len(token) < MinMCPTokenLen:
+			add("query.mcp.tokens[%d].token: must be at least %d characters (it grants read access to the token scope)", i, MinMCPTokenLen)
+		case strings.Contains(strings.ToLower(token), placeholderMarker):
+			add("query.mcp.tokens[%d].token: still contains the example placeholder; generate a real token", i)
+		}
+		if token != "" {
+			if seenTokens[token] {
+				add("query.mcp.tokens[%d].token: duplicate token value", i)
+			}
+			seenTokens[token] = true
+		}
+		if len(tok.Apps) == 0 && len(tok.Services) == 0 {
+			add("query.mcp.tokens[%d] (%q): apps and services are both empty; set at least one (apps: [\"*\"] for every service)", i, name)
+		}
+	}
+}
+
+// hasURLPath reports whether origin carries a path, query or fragment.
+func hasURLPath(origin string) bool {
+	if !strings.Contains(origin, "://") {
+		return strings.ContainsAny(origin, "/?#")
+	}
+	rest := origin[strings.Index(origin, "://")+3:]
+	return strings.ContainsAny(rest, "/?#")
 }
 
 // joinErrors renders a list of errors one per line.

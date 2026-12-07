@@ -125,6 +125,7 @@ context（SSE 处理器观察到后关闭流并返回），再继续排空；排
 | `indexer` | `batch_rows`、`batch_wait`、租约/退避、`dead_letter_prefix`(`dlq/`)、`missing_table_skip`(true)/`missing_table_skip_after`(30m) | 死信 sink 总是启用，所以 **indexer 角色也需要 `s3.*`** 配置（与 chunker 共用一个死信区） |
 | `compactor` | `min_segments`、`max_merged_raw_bytes`(256MiB)、`interval`(5m)、`settle_after`(10m)、`batch_limit`、`orphan_age`(2h)、`gc_interval`(6h)、`lease_ttl`(30s) | 合并分组为 (kind, service, 接收小时)，最旧桶优先；`gc_interval`/`lease_ttl` 直接生效在 Compactor 的 `Run` 循环（孤儿 GC 间隔、单例租约 TTL，R3-010） |
 | `query` | `timeout`(30s)、`scan_budget_bytes`(5GiB)、`scan_budget_segments`(5000)、`cursor_secret`、窗口上限、`concurrency`(32)、`max_lookup_footer_reads`(32)、`max_spans_per_trace`(50000)、`max_by_trace_spans`(50000)、`max_keyword_scan_rows`(20000)、`max_limit`(1000)、`stream_write_timeout`(30s)、`max_streams`(256) | `cursor_secret` 所有 query 节点一致；三个预算决定“慢查询”是失败、截断还是跳过而不是无尽扫描；`max_limit` 的有效值是 `min(配置, 1000)`，超过 1000 启动校验失败；Live Tail 每次写+flush 都用 `stream_write_timeout`，`max_streams` 限制单节点并发 SSE（超出 503 `TOO_MANY_STREAMS` + `Retry-After`） |
+| `query.mcp` | `enabled`(false)、`max_result_bytes`(65536)、`default_limit`(20)、`rate_limit_per_min`(60)、`allowed_origins`、`tokens[]{name,token/token_file,apps,services}` | 只读 MCP 端点 `POST /mcp`（[mcp.md](mcp.md)）；`enabled: true` 时至少一个令牌（`http.auth_disabled` 除外），每个令牌 `apps`/`services` 至少填一个，令牌 ≥16 字符且不得含 `change-me`；`apps: ["*"]` 为全部权限 |
 | `logging` | `level`、`json` | 推荐生产 `json: true` |
 
 ### 2.1 环境变量覆盖
@@ -163,6 +164,8 @@ golog-server config-check --config /etc/golog/golog.yaml
 | `http.auth_disabled is set` | query 角色不鉴权（仅当 roles 含 `query`） | 生产必须关闭（§6） |
 | `http.metrics_token is empty` | `/metrics` 与详细 `/readyz` 默认开放，会泄露应用名/流量等标签 | 设置 `metrics_token`（≥16 字符）或从网络层限制访问 |
 | `storage.type is local` | 本地对象存储只适用于单节点（`roles: all`）或“一个 key 只有一个写进程”的共享文件系统；角色被拆到多进程时启动即告警 | 单机部署保持 `roles: all`；多进程请改用 `storage.type: s3`，**不要用 NFS**（§2.3） |
+| `query.mcp.tokens still contains the example placeholder token` | MCP 令牌还是样例占位符 | 生成随机令牌（≥16 字符）并轮换（[mcp.md](mcp.md) §4） |
+| `http.auth_disabled is set: the MCP endpoint accepts every request with full access` | `/mcp` 变成匿名全权限端点 | 生产必须关闭 `auth_disabled`，只通过 `query.mcp.tokens` 授权 |
 
 ### 2.3 本地对象存储模式（storage.type: local）
 

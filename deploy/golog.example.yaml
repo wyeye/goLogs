@@ -478,6 +478,24 @@ query:
     trace_detail: 24h
     stats: 744h        # 31d
     context: 5m
+  # Agent-facing read-only MCP endpoint (docs/mcp.md), off by default. It is
+  # mounted at POST /mcp, authenticates only with its own tokens (never the
+  # console token), speaks stateless JSON-RPC 2.0 without SSE and rewrites only
+  # oversized list results (truncated + hint).
+  # mcp:
+  #   enabled: true
+  #   max_result_bytes: 65536     # per tool result; oversized lists are cut from the tail
+  #   default_limit: 20           # page size when a tool omits `limit`
+  #   rate_limit_per_min: 60      # tools/call per token per minute (0 = unlimited)
+  #   allowed_origins: []         # extra browser origins; the request's own origin is always allowed
+  #   tokens:
+  #     - name: ci-agent          # audit name, never the token itself
+  #       token: "replace-with-a-real-16+-char-token"   # or token_file:
+  #       apps: ["order-platform"]  # app names expanded to their services
+  #       services: ["pay-svc"]     # extra services; apps and services are merged
+  #     - name: read-everything
+  #       token_file: /etc/golog/mcp-all.token
+  #       apps: ["*"]             # every service (no scope filter)
 
 logging:
   # debug, info, warn or error.

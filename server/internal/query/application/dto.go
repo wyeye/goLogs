@@ -287,6 +287,10 @@ type TraceDetailResponse struct {
 	UnreportedCalls []UnreportedCallDTO `json:"unreported_calls"`
 	Stats           TraceStatsDTO       `json:"stats"`
 	Warnings        []WarningCode       `json:"warnings,omitempty"`
+	// RedactedSpans is additive for the MCP endpoint (docs/mcp.md §4): the
+	// number of spans removed because their service is outside the token scope.
+	// It is omitted when zero, so the page response is unchanged.
+	RedactedSpans int `json:"redacted_spans,omitempty"`
 }
 
 // ServiceSummaryDTO is one item of GET /services (web/src/api/types.ts

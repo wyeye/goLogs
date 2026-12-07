@@ -11,6 +11,7 @@ import (
 	"github.com/wyeye/goLogs/server/internal/platform/httpx"
 	queryapp "github.com/wyeye/goLogs/server/internal/query/application"
 	querydomain "github.com/wyeye/goLogs/server/internal/query/domain"
+	"github.com/wyeye/goLogs/server/internal/query/interfaces/queryparams"
 	"github.com/wyeye/goLogs/server/pkg/kernel"
 )
 
@@ -76,13 +77,13 @@ func parseSegmentKind(r *http.Request) (loggingdomain.SegmentKind, *apiError) {
 func (h *Handler) listChunks(w http.ResponseWriter, r *http.Request) {
 	if h.deps.Ops == nil {
 		h.writeError(w, r, &apiError{
-			status:  http.StatusServiceUnavailable,
-			code:    httpx.CodeBackendUnavailable,
-			message: "the chunk manifest is not available on this node",
+			Status:  http.StatusServiceUnavailable,
+			Code:    httpx.CodeBackendUnavailable,
+			Message: "the chunk manifest is not available on this node",
 		})
 		return
 	}
-	rng, aerr := parseRange(r)
+	rng, aerr := queryparams.ParseRange(r.URL.Query())
 	if aerr != nil {
 		h.writeError(w, r, aerr)
 		return
@@ -92,7 +93,7 @@ func (h *Handler) listChunks(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, aerr)
 		return
 	}
-	services, aerr := parseServices(r, MaxServeServices)
+	services, aerr := queryparams.ParseServices(r.URL.Query(), MaxServeServices)
 	if aerr != nil {
 		h.writeError(w, r, aerr)
 		return

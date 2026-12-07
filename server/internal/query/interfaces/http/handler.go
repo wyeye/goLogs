@@ -16,19 +16,6 @@ import (
 	"github.com/wyeye/goLogs/server/pkg/kernel"
 )
 
-// Application error sentinels re-exported for mapError. The application layer
-// owns them (docs/api.md §1.1); the HTTP layer only classifies them.
-var (
-	errInvalidRequest  = queryapp.ErrInvalidRequest
-	errInvalidCursor   = queryapp.ErrInvalidCursor
-	errHintRequired    = queryapp.ErrHintRequired
-	errServiceRequired = queryapp.ErrServiceRequired
-	errNotFound        = queryapp.ErrNotFound
-	errUnavailable     = queryapp.ErrUnavailable
-	// errQueryBusy is the Q2 busy read gate (HTTP 429 QUERY_BUSY).
-	errQueryBusy = queryapp.ErrQueryBusy
-)
-
 // LogsAPI is the log query surface used by the handlers.
 // *query/application.LogsService implements it.
 type LogsAPI interface {
