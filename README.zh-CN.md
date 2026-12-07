@@ -66,11 +66,13 @@ docker compose -f deploy/docker-compose.full.yml up -d --build
 curl http://127.0.0.1:8080/readyz
 ```
 
-浏览器访问 **http://127.0.0.1:8080/**，输入默认开发控制台令牌：`dev-console-token-change-me`。
+浏览器访问 **http://127.0.0.1:8080/**，输入默认开发控制台令牌：`dev-console-token-change-me`（仅限本地开发，生产部署必须更换）。
 
 ### 方式二：源码构建运行
 
-环境要求：Docker Compose、Go 1.26+、Node.js 24+。
+环境要求：Docker Compose、Go 1.26+、Node.js 24+，以及下文签发 Key 命令用到的 `curl` 与 `jq`。
+
+> 只想跑起服务与 Web UI 上述即可；`make e2e`（跨语言端到端）还需要 JDK 17 + JDK 8（默认路径 `/usr/lib/jvm/java-{17,8}-openjdk-amd64`，可用 `JDK17=`/`JDK8=` 覆盖）、Maven 与 Python 3。Go SDK 本身只要求 Go 1.23+，Go 1.26+ 仅为从源码构建服务端所需。
 
 ```bash
 make infra-up            # 启动开发基础设施（MySQL :13306 / Redis :16379 / S3 mock :19090）

@@ -66,11 +66,13 @@ docker compose -f deploy/docker-compose.full.yml up -d --build
 curl http://127.0.0.1:8080/readyz
 ```
 
-Open **http://127.0.0.1:8080/** in your browser and enter the default development console token: `dev-console-token-change-me`.
+Open **http://127.0.0.1:8080/** in your browser and enter the default development console token: `dev-console-token-change-me` (local development only; must be changed in production).
 
 ### Option 2: Build & Run from Source
 
-Prerequisites: Docker Compose, Go 1.26+, Node.js 24+.
+Prerequisites: Docker Compose, Go 1.26+, Node.js 24+, plus `curl` and `jq` for the key-issuing commands below.
+
+> That is enough to run the server and Web UI. `make e2e` (cross-language end-to-end) additionally needs JDK 17 and JDK 8 (default paths `/usr/lib/jvm/java-{17,8}-openjdk-amd64`, override with `JDK17=`/`JDK8=`), Maven and Python 3. The Go SDK itself only requires Go 1.23+; Go 1.26+ is needed only to build the server from source.
 
 ```bash
 make infra-up            # Start dev MySQL (:13306), Redis (:16379), S3 mock (:19090)
