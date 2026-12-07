@@ -1782,6 +1782,7 @@
 
 .segmented {
   display: inline-flex;
+  min-height: 32px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   overflow: hidden;
@@ -1792,7 +1793,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 5px 10px;
+  padding: 0 10px;
   font-size: 12px;
   cursor: pointer;
   background: var(--bg-elevated);
@@ -1812,21 +1813,19 @@
   margin: 0;
 }
 
+/* Quota fields use the same flex column as .field (no <legend>) so their
+   label baseline lines up with the other inputs in the create-app grid. */
 .quota-field {
   border: none;
   padding: 0;
   margin: 0;
 }
 
-.quota-field legend {
-  padding: 0;
-  margin-bottom: 4px;
-}
-
 .quota-value {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-height: 32px;
 }
 
 .quota-value .input {

@@ -122,8 +122,10 @@ function QuotaModeField({
   placeholder: string;
 }): JSX.Element {
   return (
-    <fieldset className="field quota-field">
-      <legend className="field-label">{label}</legend>
+    <div className="field quota-field" role="group" aria-labelledby={`${id}-label`}>
+      <span className="field-label" id={`${id}-label`}>
+        {label}
+      </span>
       <div className="segmented" role="radiogroup" aria-label={`${label} · ${t('Quota mode')}`}>
         <label className="segmented-option">
           <input
@@ -148,25 +150,27 @@ function QuotaModeField({
           <span>{t('Limited')}</span>
         </label>
       </div>
-      {mode === 'limited' ? (
-        <div className="quota-value">
-          <input
-            id={id}
-            className="input"
-            type="number"
-            min={0}
-            step={0.1}
-            value={value}
-            onChange={(event) => onValueChange(event.target.value)}
-            placeholder={placeholder}
-            aria-label={label}
-          />
-          <span className="muted small">{unit}</span>
-        </div>
-      ) : (
-        <span className="muted small">{t('Unlimited')}</span>
-      )}
-    </fieldset>
+      <div className="quota-value">
+        {mode === 'limited' ? (
+          <>
+            <input
+              id={id}
+              className="input"
+              type="number"
+              min={0}
+              step={0.1}
+              value={value}
+              onChange={(event) => onValueChange(event.target.value)}
+              placeholder={placeholder}
+              aria-label={label}
+            />
+            <span className="muted small">{unit}</span>
+          </>
+        ) : (
+          <span className="muted small">{t('Unlimited')}</span>
+        )}
+      </div>
+    </div>
   );
 }
 

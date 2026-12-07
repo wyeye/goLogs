@@ -64,6 +64,11 @@ function postCall(): RecordedCall | undefined {
   );
 }
 
+/** The quota number input, disambiguated from the group that carries the same label. */
+function quotaInput(label: string): HTMLElement {
+  return screen.getByLabelText(label, { selector: 'input' });
+}
+
 beforeEach(() => {
   stubAdmin();
 });
@@ -81,11 +86,11 @@ describe('AdminPage quotas', () => {
     await user.click(
       screen.getByRole('radio', { name: `${t('Daily bytes')} · ${t('Limited')}` }),
     );
-    await user.type(screen.getByLabelText(t('Daily bytes')), '0.1');
+    await user.type(quotaInput(t('Daily bytes')), '0.1');
     await user.click(
       screen.getByRole('radio', { name: `${t('Rate (bytes/s)')} · ${t('Limited')}` }),
     );
-    await user.type(screen.getByLabelText(t('Rate (bytes/s)')), '0.1');
+    await user.type(quotaInput(t('Rate (bytes/s)')), '0.1');
     await user.click(screen.getByRole('button', { name: t('Create app') }));
 
     await waitFor(() => expect(postCall()).toBeTruthy());
@@ -105,7 +110,7 @@ describe('AdminPage quotas', () => {
     expect(screen.getAllByRole('radio', { name: new RegExp(t('Unlimited')) }).length).toBe(2);
     await user.type(screen.getByLabelText(t('App name')), 'acme-mall');
     // The numeric inputs are not rendered in unlimited mode.
-    expect(screen.queryByLabelText(t('Daily bytes'))).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(t('Daily bytes'), { selector: 'input' })).toBeNull();
     await user.click(screen.getByRole('button', { name: t('Create app') }));
 
     await waitFor(() => expect(postCall()).toBeTruthy());
