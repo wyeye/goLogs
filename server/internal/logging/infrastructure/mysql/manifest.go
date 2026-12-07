@@ -120,22 +120,11 @@ func (r *ManifestRepository) Insert(ctx context.Context, m domain.ChunkManifest)
 	return nil
 }
 
-// insertSQL renders one INSERT IGNORE statement for m.
+// insertSQL renders one idempotent INSERT statement for m: "INSERT IGNORE" on
+// MySQL/GoldenDB, "ON CONFLICT DO NOTHING" on PostgreSQL, so committing the same
+// segment twice never overwrites the stored row.
 func (r *ManifestRepository) insertSQL(m domain.ChunkManifest) (string, []any) {
-	var b strings.Builder
-	b.WriteString("INSERT IGNORE INTO ")
-	b.WriteString(r.quotedTable)
-	b.WriteString(" (")
-	for i, c := range manifestColumns {
-		if i > 0 {
-			b.WriteByte(',')
-		}
-		b.WriteString(quoteCol(r.db, c))
-	}
-	b.WriteString(") VALUES (")
-	b.WriteString(sqldb.Placeholders(len(manifestColumns)))
-	b.WriteString(")")
-	return b.String(), manifestArgs(m)
+	return r.db.Dialect.InsertIgnoreSQL(manifestTable, manifestColumns, 1), manifestArgs(m)
 }
 
 // manifestArgs flattens m into the manifestColumns order, mapping the optional
@@ -620,10 +609,11 @@ func (r *ManifestRepository) ListExpiredPage(ctx context.Context, kind domain.Se
 	}
 	query := "SELECT " + r.selectAll + " FROM " + r.quotedTable +
 		" WHERE state IN (?, ?) AND kind = ? AND bucket_start_us < ?" +
-		" ORDER BY service ASC, bucket_start_us ASC, created_us ASC, segment_id ASC" +
-		" LIMIT ?, ?"
-	args := []any{int64(domain.ChunkCommitted), int64(domain.ChunkCompacted), int64(kind), beforeBucketUS,
-		int64(offset), int64(limit)}
+		" ORDER BY service ASC, bucket_start_us ASC, created_us ASC, segment_id ASC"
+	args := []any{int64(domain.ChunkCommitted), int64(domain.ChunkCompacted), int64(kind), beforeBucketUS}
+	clause, pageArgs := r.db.Dialect.LimitOffsetSQL(int64(limit), int64(offset))
+	query += clause
+	args = append(args, pageArgs...)
 	return r.queryList(ctx, query, args, "list expired page")
 }
 

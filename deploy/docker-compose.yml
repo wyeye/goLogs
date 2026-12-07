@@ -1,8 +1,34 @@
-# Dev/test infrastructure: only MySQL, Redis and an S3-compatible store (the only
-# middleware allowed in production). Ports are offset to avoid clashes.
+# Dev/test infrastructure: MySQL, Redis and an S3-compatible store (the only
+# middleware allowed in production) plus an OPTIONAL PostgreSQL for the
+# postgres dialect (B1). Ports are offset to avoid clashes.
 #   docker compose -f deploy/docker-compose.yml up -d
+#   docker compose -f deploy/docker-compose.yml --profile postgres up -d postgres
+# The PostgreSQL service only starts with the "postgres" profile, so the default
+# development stack is unchanged.
 name: golog-dev
 services:
+  # Optional alternative relational database (GOLOG_TEST_DB_DRIVER=postgres).
+  # `make infra-up-pg` starts it; the DSN is in deploy/test.env.
+  postgres:
+    image: postgres:16
+    profiles: ["postgres"]
+    command:
+      # Same isolation level the tests expect from MySQL (sqldb.WithTx).
+      - postgres
+      - -c
+      - default_transaction_isolation=read committed
+      - -c
+      - max_connections=200
+    environment:
+      POSTGRES_DB: golog
+      POSTGRES_USER: golog
+      POSTGRES_PASSWORD: golog
+    ports: ["127.0.0.1:15432:5432"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "golog", "-d", "golog"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
   mysql:
     image: mysql:8.0
     command:

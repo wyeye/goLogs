@@ -101,21 +101,38 @@ func (c *Config) Validate() error {
 		add("http.metrics_token: must be at least 16 characters when set (or leave it empty to keep /metrics open)")
 	}
 
-	// MySQL: every role uses the relational database (metadata, auth, catalog,
-	// hot tables, manifest).
-	if strings.TrimSpace(c.MySQL.DSN) == "" {
-		add("mysql.dsn: must not be empty")
+	// Relational database: every role uses it (metadata, auth, catalog, hot
+	// tables, manifest). The database section is the dialect-neutral spelling;
+	// the mysql section is its backward-compatible alias (ResolveDatabase merges
+	// them field by field).
+	if strings.TrimSpace(c.Database.DSN) != "" && strings.TrimSpace(c.MySQL.DSN) != "" {
+		add("database.dsn and the legacy alias mysql.dsn must not both be set: keep one of them")
 	}
-	switch strings.ToLower(strings.TrimSpace(c.MySQL.Dialect)) {
-	case "", "mysql", "goldendb":
+	db := c.ResolveDatabase()
+	if strings.TrimSpace(db.DSN) == "" {
+		add("database.dsn (legacy alias mysql.dsn): must not be empty")
+	}
+	switch db.Driver {
+	case "", "mysql", "goldendb", "postgres", "postgresql", "pg":
 	default:
-		add("mysql.dialect: unknown dialect %q (want mysql or goldendb)", c.MySQL.Dialect)
+		add("database.driver (legacy alias mysql.dialect): unknown driver %q (want mysql, goldendb or postgres)",
+			c.Database.Driver)
 	}
-	if c.MySQL.MaxOpenConns < 0 || c.MySQL.MaxIdleConns < 0 {
-		add("mysql: pool sizes must not be negative")
+	if strings.TrimSpace(c.Database.Driver) != "" && strings.TrimSpace(c.MySQL.Dialect) != "" &&
+		c.MySQL.Dialect != "mysql" &&
+		!strings.EqualFold(strings.TrimSpace(c.Database.Driver), strings.TrimSpace(c.MySQL.Dialect)) {
+		add("database.driver (%q) and the legacy alias mysql.dialect (%q) contradict each other",
+			c.Database.Driver, c.MySQL.Dialect)
 	}
-	if c.MySQL.MaxIdleConns > c.MySQL.MaxOpenConns && c.MySQL.MaxOpenConns != 0 {
-		add("mysql.max_idle_conns (%d) must not exceed max_open_conns (%d)", c.MySQL.MaxIdleConns, c.MySQL.MaxOpenConns)
+	if db.Schema != "" && db.Driver != "postgres" && db.Driver != "postgresql" && db.Driver != "pg" {
+		add("database.schema: only the postgres driver uses a schema (got driver %q)", db.Driver)
+	}
+	if db.MaxOpenConns < 0 || db.MaxIdleConns < 0 {
+		add("database: pool sizes must not be negative (legacy alias mysql)")
+	}
+	if db.MaxIdleConns > db.MaxOpenConns && db.MaxOpenConns != 0 {
+		add("database.max_idle_conns (%d) must not exceed max_open_conns (%d) (legacy alias mysql)",
+			db.MaxIdleConns, db.MaxOpenConns)
 	}
 
 	// Redis: the DurableBuffer / leases / quota / Live Tail all need it.

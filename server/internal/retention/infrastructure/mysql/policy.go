@@ -19,6 +19,12 @@ import (
 // table is the retention policy table.
 const table = "retention_policy"
 
+// sysMetaTable is the metadata/control table (docs/ddl/mysql/001_meta.sql).
+const sysMetaTable = "sys_meta"
+
+// sysMetaColumns is the column order of the sys_meta inserts of this package.
+var sysMetaColumns = []string{"meta_key", "meta_value", "updated_us"}
+
 // policyColumns is the SELECT list of the policy queries.
 const policyColumns = "id, app_id, service, hot_days, cold_days, hot_min_level, created_us, updated_us"
 
@@ -93,9 +99,9 @@ func (r *PolicyRepository) Upsert(ctx context.Context, p domain.RetentionPolicy)
 	}
 
 	newID := int64(r.ids.Next(time.UnixMicro(now)))
-	if _, err := r.db.ExecContext(ctx,
-		"INSERT IGNORE INTO "+table+
-			" (id, app_id, service, hot_days, cold_days, hot_min_level, created_us, updated_us) VALUES (?,?,?,?,?,?,?,?)",
+	// Another node may insert the same scope concurrently: a duplicate key is
+	// ignored by the idempotent INSERT form of the dialect.
+	if _, err := r.db.ExecContext(ctx, r.db.Dialect.InsertIgnoreSQL(table, policyWriteColumns, 1),
 		newID, p.AppID, p.Service, p.HotDays, p.ColdDays, int(p.HotMinLevel), now, now); err != nil {
 		return domain.RetentionPolicy{}, fmt.Errorf("retention: insert policy %s: %w", p.Scope(), err)
 	}
@@ -137,6 +143,11 @@ var policyWriteColumns = []string{
 // and creation time of an existing scope survive a replace.
 var policyKeepColumns = []string{"id", "app_id", "service", "created_us"}
 
+// policyConflictColumns is the unique key of a scope
+// (uk_retention_scope, docs/ddl/mysql/001_meta.sql). PostgreSQL's ON CONFLICT
+// has to name it, while MySQL's ON DUPLICATE KEY UPDATE needs no target.
+var policyConflictColumns = []string{"app_id", "service"}
+
 // Replace implements domain.RetentionPolicyRepository: it replaces the whole
 // set in one transaction, keeping the id/created_us of scopes that already exist.
 //
@@ -160,7 +171,7 @@ func (r *PolicyRepository) Replace(ctx context.Context, ps []domain.RetentionPol
 		return nil, err
 	}
 	out := make([]domain.RetentionPolicy, len(ps))
-	upsert := r.db.Dialect.UpsertSQL(table, policyWriteColumns, policyKeepColumns, 1)
+	upsert := r.db.Dialect.UpsertSQL(table, policyWriteColumns, policyKeepColumns, policyConflictColumns, 1)
 	err := r.db.WithTx(ctx, func(tx *sql.Tx) error {
 		if err := lockPolicyReplace(ctx, tx); err != nil {
 			return err
@@ -219,8 +230,8 @@ func (r *PolicyRepository) ensureReplaceLock(ctx context.Context, now int64) err
 	var lastErr error
 	for attempt := 1; attempt <= replaceLockAttempts; attempt++ {
 		if _, err := r.db.ExecContext(ctx,
-			"INSERT IGNORE INTO sys_meta (meta_key, meta_value, updated_us) VALUES (?, '', ?)",
-			replaceLockKey, now); err == nil {
+			r.db.Dialect.InsertIgnoreSQL(sysMetaTable, sysMetaColumns, 1),
+			replaceLockKey, "", now); err == nil {
 			return nil
 		} else {
 			lastErr = err

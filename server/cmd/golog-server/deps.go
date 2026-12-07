@@ -248,7 +248,7 @@ func (a *App) buildServices() error {
 	if has(config.RoleRetention) || has(config.RoleQuery) {
 		planner, err := retentionapp.NewTablePlanner(retentionapp.TablePlannerConfig{
 			DB:            a.db,
-			Dialect:       cfg.MySQL.Dialect,
+			Dialect:       cfg.ResolveDatabase().Driver,
 			Location:      a.loc,
 			Policies:      policies,
 			Clock:         clock,

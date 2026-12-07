@@ -3,75 +3,30 @@ package hotspan
 import (
 	"context"
 	"database/sql"
-	"os"
 	"sort"
 	"strings"
 	"testing"
 	"time"
 
-	mysqldriver "github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/require"
 
 	"github.com/wyeye/goLogs/server/internal/platform/sqldb"
+	"github.com/wyeye/goLogs/server/internal/platform/sqldbtest"
 	tracingdomain "github.com/wyeye/goLogs/server/internal/tracing/domain"
 	"github.com/wyeye/goLogs/server/pkg/kernel"
 )
 
 // Multi-service trace list integration (server task "multi-service tracing").
 //
-// Isolation (COMMON.md §3): own MySQL database golog_test_mt; the test uses no
-// Redis prefix and no S3 bucket. It covers the two new read queries:
+// Isolation (see internal/platform/sqldbtest): own database golog_test_mt; the
+// test uses no Redis prefix and no S3 bucket. It covers the two new read
+// queries:
 //   - ListRoots with involved_service (semi-join on the same day table),
 //   - SummarizeTraces (one aggregate query per day table keyed by the page's
 //     trace ids).
-const mtDBName = "golog_test_mt"
-
 func newMTTestDB(t *testing.T) *sqldb.DB {
 	t.Helper()
-	root := os.Getenv("GOLOG_TEST_MYSQL_ROOT_DSN")
-	if root == "" {
-		t.Skip("GOLOG_TEST_MYSQL_ROOT_DSN not set; skipping the multi-service MySQL integration test")
-	}
-	adminDSN := mtDSNWithSchema(t, root, "")
-	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
-	defer cancel()
-
-	admin, err := sql.Open("mysql", adminDSN)
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		cctx, ccancel := context.WithTimeout(context.Background(), 60*time.Second)
-		defer ccancel()
-		a, aerr := sql.Open("mysql", adminDSN)
-		if aerr != nil {
-			return
-		}
-		defer func() { _ = a.Close() }()
-		_, _ = a.ExecContext(cctx, "DROP DATABASE IF EXISTS "+mtDBName)
-	})
-	_, err = admin.ExecContext(ctx, "DROP DATABASE IF EXISTS "+mtDBName)
-	require.NoError(t, err)
-	_, err = admin.ExecContext(ctx, "CREATE DATABASE "+mtDBName+" CHARACTER SET utf8mb4 COLLATE utf8mb4_bin")
-	require.NoError(t, err)
-	_ = admin.Close()
-
-	db, err := sqldb.Open(context.Background(), sqldb.Config{
-		DSN:          mtDSNWithSchema(t, root, mtDBName),
-		Dialect:      "mysql",
-		MaxOpenConns: 8,
-		MaxIdleConns: 4,
-	})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	require.Equal(t, mtDBName, db.Schema())
-	return db
-}
-
-func mtDSNWithSchema(t *testing.T, dsn, schema string) string {
-	t.Helper()
-	cfg, err := mysqldriver.ParseDSN(dsn)
-	require.NoError(t, err)
-	cfg.DBName = schema
-	return cfg.FormatDSN()
+	return sqldbtest.New(t, "mt").DB
 }
 
 func mtLocation(t *testing.T) *time.Location {
@@ -362,6 +317,12 @@ func TestHotSpanSummarizeTracesIntegration(t *testing.T) {
 // (trace_id, span_id). No extra index is required, so the day-table DDL keeps
 // its four secondary indexes (docs/storage.md §3.3).
 func TestHotSpanMultiServiceQueryPlans(t *testing.T) {
+	if sqldbtest.IsPostgres() {
+		// EXPLAIN's column set and plan vocabulary are MySQL specific; the
+		// portable assertions live in the two integration tests above, which run
+		// on both dialects.
+		t.Skip("query-plan assertions are MySQL specific")
+	}
 	db := newMTTestDB(t)
 	f := buildMTFixture(t)
 	for _, day := range []time.Time{f.day, f.day2, f.day.AddDate(0, 0, 2)} {

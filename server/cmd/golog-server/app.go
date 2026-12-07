@@ -369,16 +369,18 @@ func (a *App) supErr() error {
 // openMiddleware opens MySQL, Redis and (only when a role needs segments) S3,
 // and verifies the relational tables.
 func (a *App) openMiddleware(ctx context.Context) error {
+	dbCfg := a.cfg.ResolveDatabase()
 	db, err := sqldb.Open(ctx, sqldb.Config{
-		DSN:             a.cfg.MySQL.DSN,
-		Dialect:         a.cfg.MySQL.Dialect,
-		MaxOpenConns:    a.cfg.MySQL.MaxOpenConns,
-		MaxIdleConns:    a.cfg.MySQL.MaxIdleConns,
-		ConnMaxLifetime: a.cfg.MySQL.ConnMaxLifetime.D(),
-		ConnMaxIdleTime: a.cfg.MySQL.ConnMaxIdleTime.D(),
+		DSN:             dbCfg.DSN,
+		Dialect:         dbCfg.Driver,
+		Schema:          dbCfg.Schema,
+		MaxOpenConns:    dbCfg.MaxOpenConns,
+		MaxIdleConns:    dbCfg.MaxIdleConns,
+		ConnMaxLifetime: dbCfg.ConnMaxLifetime.D(),
+		ConnMaxIdleTime: dbCfg.ConnMaxIdleTime.D(),
 	})
 	if err != nil {
-		return fmt.Errorf("golog-server: open mysql: %w", err)
+		return fmt.Errorf("golog-server: open database: %w", err)
 	}
 	a.db = db
 	a.closers = append(a.closers, func() { _ = db.Close() })
@@ -597,7 +599,8 @@ func (a *App) needsBuffer() bool {
 // command to hand over, a missing hot day table is only a warning
 // (docs/storage.md §4.2).
 func (a *App) ensureTables(ctx context.Context) error {
-	static, err := migrationsStaticTables(a.cfg.MySQL.Dialect)
+	dialect := a.cfg.ResolveDatabase().Driver
+	static, err := migrationsStaticTables(dialect)
 	if err != nil {
 		return fmt.Errorf("golog-server: static table list: %w", err)
 	}
@@ -610,7 +613,7 @@ func (a *App) ensureTables(ctx context.Context) error {
 			return fmt.Errorf("golog-server: missing static tables %v\n"+
 				"hand this to the DBA: golog-ddl static --dialect %s > golog-static.sql\n"+
 				"(development only: --auto-migrate creates them automatically)",
-				missing, a.cfg.MySQL.Dialect)
+				missing, dialect)
 		}
 		if err := sqldb.ApplyStaticDDL(ctx, a.db); err != nil {
 			return fmt.Errorf("golog-server: apply static DDL: %w", err)
@@ -628,7 +631,7 @@ func (a *App) ensureTables(ctx context.Context) error {
 		lookahead := a.cfg.Retention.DDLLookaheadDays
 		checker, err := retentionapp.NewTablePlanner(retentionapp.TablePlannerConfig{
 			DB:       a.db,
-			Dialect:  a.cfg.MySQL.Dialect,
+			Dialect:  dialect,
 			Location: a.loc,
 		})
 		if err != nil {
@@ -648,7 +651,7 @@ func (a *App) ensureTables(ctx context.Context) error {
 				a.log.Warn("hot day tables are missing; continuing (not fatal)",
 					"count", len(dayMissing), "tables", dayMissing,
 					"hint", fmt.Sprintf("golog-ddl plan --dialect %s --tz %s --from %s --days %d",
-						a.cfg.MySQL.Dialect, a.cfg.BucketTZ, now.Format("2006-01-02"), lookahead+1))
+						dialect, a.cfg.BucketTZ, now.Format("2006-01-02"), lookahead+1))
 				return a.ensureMetaBoth(ctx)
 			}
 			for d := 0; d <= lookahead; d++ {
@@ -664,6 +667,12 @@ func (a *App) ensureTables(ctx context.Context) error {
 	return a.ensureMetaBoth(ctx)
 }
 
+// sysMetaTable is the metadata/control table (docs/ddl/mysql/001_meta.sql).
+const sysMetaTable = "sys_meta"
+
+// sysMetaColumns is the column order of the sys_meta statements of this package.
+var sysMetaColumns = []string{"meta_key", "meta_value", "updated_us"}
+
 // ensureMetaBoth writes/verifies the immutable sys_meta keys.
 func (a *App) ensureMetaBoth(ctx context.Context) error {
 	if err := a.ensureMeta(ctx, "schema_version", "1"); err != nil {
@@ -677,8 +686,11 @@ func (a *App) ensureMetaBoth(ctx context.Context) error {
 // immutable, changing it would split the day-table history).
 func (a *App) ensureMeta(ctx context.Context, key, want string) error {
 	nowUS := time.Now().UnixMicro()
+	// Creating the key is idempotent: a concurrent start must not fail on the
+	// primary key, so the dialect's INSERT IGNORE / ON CONFLICT DO NOTHING form
+	// is used.
 	_, err := a.db.ExecContext(ctx,
-		"INSERT IGNORE INTO sys_meta (meta_key, meta_value, updated_us) VALUES (?, ?, ?)",
+		a.db.Dialect.InsertIgnoreSQL(sysMetaTable, sysMetaColumns, 1),
 		key, want, nowUS)
 	if err != nil {
 		return fmt.Errorf("golog-server: initialise sys_meta.%s: %w", key, err)

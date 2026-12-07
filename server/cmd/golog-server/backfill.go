@@ -40,13 +40,14 @@ func runBackfill(ctx context.Context, cfg *config.Config, bo backfillOptions, lo
 	if err != nil {
 		return fmt.Errorf("load bucket_tz %q: %w", cfg.BucketTZ, err)
 	}
+	dbCfg := cfg.ResolveDatabase()
 	db, err := sqldb.Open(ctx, sqldb.Config{
-		DSN: cfg.MySQL.DSN, Dialect: cfg.MySQL.Dialect,
-		MaxOpenConns: cfg.MySQL.MaxOpenConns, MaxIdleConns: cfg.MySQL.MaxIdleConns,
-		ConnMaxLifetime: cfg.MySQL.ConnMaxLifetime.D(), ConnMaxIdleTime: cfg.MySQL.ConnMaxIdleTime.D(),
+		DSN: dbCfg.DSN, Dialect: dbCfg.Driver, Schema: dbCfg.Schema,
+		MaxOpenConns: dbCfg.MaxOpenConns, MaxIdleConns: dbCfg.MaxIdleConns,
+		ConnMaxLifetime: dbCfg.ConnMaxLifetime.D(), ConnMaxIdleTime: dbCfg.ConnMaxIdleTime.D(),
 	})
 	if err != nil {
-		return fmt.Errorf("open mysql: %w", err)
+		return fmt.Errorf("open database: %w", err)
 	}
 	defer func() { _ = db.Close() }()
 	store, err := objstore.NewS3(objstore.Config{

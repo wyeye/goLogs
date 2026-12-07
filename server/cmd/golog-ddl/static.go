@@ -10,7 +10,7 @@ import (
 // runStatic implements "golog-ddl static".
 func runStatic(args []string, stdout, stderr io.Writer) int {
 	fs := newFlagSet("static", stderr)
-	dialect := fs.String("dialect", migrations.DirMySQL, "SQL dialect: mysql or goldendb")
+	dialect := fs.String("dialect", migrations.DirMySQL, "SQL dialect: mysql, goldendb or postgres")
 	if code, ok := parseFlags(fs, args); !ok {
 		return code
 	}

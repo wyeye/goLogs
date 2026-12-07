@@ -1,0 +1,100 @@
+-- goLogs DDL plan: dialect=postgres tz=UTC from=2025-01-31 days=2 kinds=log,span
+-- Day tables are named by the receive-time calendar date in UTC; review with a DBA before executing.
+
+-- log_hot_20250131 (day 2025-01-31, tz UTC)
+CREATE TABLE IF NOT EXISTS log_hot_20250131 (
+  id             BIGINT        NOT NULL,
+  ts_us          BIGINT        NOT NULL,
+  recv_us        BIGINT        NOT NULL,
+  level          SMALLINT      NOT NULL,
+  service        VARCHAR(128) COLLATE "C" NOT NULL,
+  instance       VARCHAR(128)  NOT NULL DEFAULT '',
+  trace_id       VARCHAR(32) COLLATE "C" NOT NULL DEFAULT '',
+  span_id        VARCHAR(16) COLLATE "C" NOT NULL DEFAULT '',
+  logger         VARCHAR(255)  NOT NULL DEFAULT '',
+  thread         VARCHAR(128)  NOT NULL DEFAULT '',
+  caller         VARCHAR(255)  NOT NULL DEFAULT '',
+  message        TEXT          NOT NULL,
+  fields         TEXT          NULL,
+  error_type     VARCHAR(255)  NOT NULL DEFAULT '',
+  error_message  TEXT          NULL,
+  error_stack    TEXT          NULL,
+  flags          SMALLINT      NOT NULL DEFAULT 0,
+  PRIMARY KEY (id)
+);
+CREATE INDEX IF NOT EXISTS idx_log_hot_20250131_ts ON log_hot_20250131 (ts_us, id);
+CREATE INDEX IF NOT EXISTS idx_log_hot_20250131_svc_ts ON log_hot_20250131 (service, ts_us, id);
+CREATE INDEX IF NOT EXISTS idx_log_hot_20250131_trace ON log_hot_20250131 (trace_id, ts_us);
+
+-- span_hot_20250131 (day 2025-01-31, tz UTC)
+CREATE TABLE IF NOT EXISTS span_hot_20250131 (
+  trace_id        VARCHAR(32) COLLATE "C" NOT NULL,
+  span_id         VARCHAR(16) COLLATE "C" NOT NULL,
+  parent_span_id  VARCHAR(16) COLLATE "C" NOT NULL DEFAULT '',
+  is_root         SMALLINT      NOT NULL DEFAULT 0,
+  service         VARCHAR(128) COLLATE "C" NOT NULL,
+  instance        VARCHAR(128)  NOT NULL DEFAULT '',
+  name            VARCHAR(255)  NOT NULL,
+  kind            SMALLINT      NOT NULL DEFAULT 0,
+  start_us        BIGINT        NOT NULL,
+  duration_us     BIGINT        NOT NULL,
+  status          SMALLINT      NOT NULL DEFAULT 0,
+  status_message  VARCHAR(512)  NOT NULL DEFAULT '',
+  attrs           TEXT          NULL,
+  recv_us         BIGINT        NOT NULL,
+  flags           SMALLINT      NOT NULL DEFAULT 0,
+  PRIMARY KEY (trace_id, span_id)
+);
+CREATE INDEX IF NOT EXISTS idx_span_hot_20250131_start ON span_hot_20250131 (start_us);
+CREATE INDEX IF NOT EXISTS idx_span_hot_20250131_svc_start ON span_hot_20250131 (service, start_us);
+CREATE INDEX IF NOT EXISTS idx_span_hot_20250131_root_start ON span_hot_20250131 (is_root, start_us);
+CREATE INDEX IF NOT EXISTS idx_span_hot_20250131_status_start ON span_hot_20250131 (status, start_us);
+
+-- log_hot_20250201 (day 2025-02-01, tz UTC)
+CREATE TABLE IF NOT EXISTS log_hot_20250201 (
+  id             BIGINT        NOT NULL,
+  ts_us          BIGINT        NOT NULL,
+  recv_us        BIGINT        NOT NULL,
+  level          SMALLINT      NOT NULL,
+  service        VARCHAR(128) COLLATE "C" NOT NULL,
+  instance       VARCHAR(128)  NOT NULL DEFAULT '',
+  trace_id       VARCHAR(32) COLLATE "C" NOT NULL DEFAULT '',
+  span_id        VARCHAR(16) COLLATE "C" NOT NULL DEFAULT '',
+  logger         VARCHAR(255)  NOT NULL DEFAULT '',
+  thread         VARCHAR(128)  NOT NULL DEFAULT '',
+  caller         VARCHAR(255)  NOT NULL DEFAULT '',
+  message        TEXT          NOT NULL,
+  fields         TEXT          NULL,
+  error_type     VARCHAR(255)  NOT NULL DEFAULT '',
+  error_message  TEXT          NULL,
+  error_stack    TEXT          NULL,
+  flags          SMALLINT      NOT NULL DEFAULT 0,
+  PRIMARY KEY (id)
+);
+CREATE INDEX IF NOT EXISTS idx_log_hot_20250201_ts ON log_hot_20250201 (ts_us, id);
+CREATE INDEX IF NOT EXISTS idx_log_hot_20250201_svc_ts ON log_hot_20250201 (service, ts_us, id);
+CREATE INDEX IF NOT EXISTS idx_log_hot_20250201_trace ON log_hot_20250201 (trace_id, ts_us);
+
+-- span_hot_20250201 (day 2025-02-01, tz UTC)
+CREATE TABLE IF NOT EXISTS span_hot_20250201 (
+  trace_id        VARCHAR(32) COLLATE "C" NOT NULL,
+  span_id         VARCHAR(16) COLLATE "C" NOT NULL,
+  parent_span_id  VARCHAR(16) COLLATE "C" NOT NULL DEFAULT '',
+  is_root         SMALLINT      NOT NULL DEFAULT 0,
+  service         VARCHAR(128) COLLATE "C" NOT NULL,
+  instance        VARCHAR(128)  NOT NULL DEFAULT '',
+  name            VARCHAR(255)  NOT NULL,
+  kind            SMALLINT      NOT NULL DEFAULT 0,
+  start_us        BIGINT        NOT NULL,
+  duration_us     BIGINT        NOT NULL,
+  status          SMALLINT      NOT NULL DEFAULT 0,
+  status_message  VARCHAR(512)  NOT NULL DEFAULT '',
+  attrs           TEXT          NULL,
+  recv_us         BIGINT        NOT NULL,
+  flags           SMALLINT      NOT NULL DEFAULT 0,
+  PRIMARY KEY (trace_id, span_id)
+);
+CREATE INDEX IF NOT EXISTS idx_span_hot_20250201_start ON span_hot_20250201 (start_us);
+CREATE INDEX IF NOT EXISTS idx_span_hot_20250201_svc_start ON span_hot_20250201 (service, start_us);
+CREATE INDEX IF NOT EXISTS idx_span_hot_20250201_root_start ON span_hot_20250201 (is_root, start_us);
+CREATE INDEX IF NOT EXISTS idx_span_hot_20250201_status_start ON span_hot_20250201 (status, start_us);

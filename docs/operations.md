@@ -127,7 +127,8 @@ context（SSE 处理器观察到后关闭流并返回），再继续排空；排
 | 变量 | 覆盖项 |
 |---|---|
 | `GOLOG_CONFIG` | 默认配置文件路径（默认 `./golog.yaml`） |
-| `GOLOG_MYSQL_DSN` / `GOLOG_MYSQL_DIALECT` | `mysql.dsn` / `mysql.dialect` |
+| `GOLOG_MYSQL_DSN` / `GOLOG_MYSQL_DIALECT` | `mysql.dsn` / `mysql.dialect`（向后兼容别名） |
+| `GOLOG_DB_DSN` / `GOLOG_DB_DRIVER` / `GOLOG_DB_SCHEMA` | `database.dsn` / `database.driver` / `database.schema`（方言中立写法；`driver` 取 `mysql`/`goldendb`/`postgres`） |
 | `GOLOG_REDIS_ADDRS`（逗号分隔）/ `GOLOG_REDIS_USERNAME` / `GOLOG_REDIS_PASSWORD` / `GOLOG_REDIS_DB` / `GOLOG_REDIS_PREFIX` | `redis.*` |
 | `GOLOG_S3_ENDPOINT` / `GOLOG_S3_ACCESS_KEY` / `GOLOG_S3_SECRET_KEY` / `GOLOG_S3_BUCKET` / `GOLOG_S3_REGION` / `GOLOG_S3_USE_SSL` / `GOLOG_S3_PATH_STYLE` | `s3.*` |
 | `GOLOG_CONSOLE_TOKENS`（逗号分隔） | `http.console_tokens` |
@@ -193,6 +194,11 @@ golog-ddl expire --keep-days 15 --dsn '…' --today 2025-01-31
 # 上线前自检（缺表退出码 2）
 golog-ddl check --dsn '…' --lookahead 3 --tz Asia/Shanghai
 ```
+
+方言由 `--dialect` 选择（`mysql` 默认 / `goldendb` / `postgres`）：PostgreSQL 的
+`static`/`plan` 输出独立的 `CREATE INDEX IF NOT EXISTS`（索引名带日表后缀，因为 PG 的索引名
+是 schema 级全局唯一的），`expire` 的 `DROP TABLE` 用双引号引用标识符，`check`/`expire --dsn`
+按 `current_schema()` 列表（[ddl/postgres/README.md](ddl/postgres/README.md)）。
 
 日表命名 `log_hot_YYYYMMDD` / `span_hot_YYYYMMDD`，按**接收时间**在 `bucket_tz` 下落
 桶。缺表时：

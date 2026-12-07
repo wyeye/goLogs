@@ -5,66 +5,26 @@ package mysql
 
 import (
 	"context"
-	"database/sql"
-	"os"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/require"
 
 	"github.com/wyeye/goLogs/server/internal/platform/sqldb"
+	"github.com/wyeye/goLogs/server/internal/platform/sqldbtest"
 	rapp "github.com/wyeye/goLogs/server/internal/retention/application"
 	"github.com/wyeye/goLogs/server/internal/retention/domain"
 	"github.com/wyeye/goLogs/server/pkg/kernel"
 )
 
-// testDBName is this worker's isolated database (COMMON.md §3); the task owns
-// one database per test binary so parallel packages do not drop each other.
-const testDBName = "golog_test_t8b_retention"
-
-// newTestDB creates golog_test_t8b_retention from scratch, applies the static
-// DDL and drops the database when the test ends.
+// newTestDB creates the isolated golog_test_t8b_retention database from scratch,
+// applies the static DDL and drops the database when the test ends. The dialect
+// comes from GOLOG_TEST_DB_DRIVER (see internal/platform/sqldbtest), so the very
+// same tests run on MySQL and on PostgreSQL.
 func newTestDB(t *testing.T) *sqldb.DB {
 	t.Helper()
-	root := os.Getenv("GOLOG_TEST_MYSQL_ROOT_DSN")
-	if root == "" {
-		t.Skip("GOLOG_TEST_MYSQL_ROOT_DSN not set; skipping MySQL integration test")
-	}
-	adminCfg, err := mysql.ParseDSN(root)
-	require.NoError(t, err)
-	adminCfg.DBName = ""
-	adminCfg.MultiStatements = true
-	admin, err := sql.Open("mysql", adminCfg.FormatDSN())
-	require.NoError(t, err)
-	defer func() { _ = admin.Close() }()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	_, err = admin.ExecContext(ctx, "DROP DATABASE IF EXISTS "+testDBName)
-	require.NoError(t, err)
-	_, err = admin.ExecContext(ctx, "CREATE DATABASE "+testDBName+" CHARACTER SET utf8mb4 COLLATE utf8mb4_bin")
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		cctx, ccancel := context.WithTimeout(context.Background(), 60*time.Second)
-		defer ccancel()
-		admin2, aerr := sql.Open("mysql", adminCfg.FormatDSN())
-		if aerr != nil {
-			return
-		}
-		defer func() { _ = admin2.Close() }()
-		_, _ = admin2.ExecContext(cctx, "DROP DATABASE IF EXISTS "+testDBName)
-	})
-
-	userCfg, err := mysql.ParseDSN(root)
-	require.NoError(t, err)
-	userCfg.DBName = testDBName
-	db, err := sqldb.Open(ctx, sqldb.Config{DSN: userCfg.FormatDSN(), Dialect: "mysql", MaxOpenConns: 8, MaxIdleConns: 4})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	require.NoError(t, sqldb.ApplyStaticDDL(ctx, db))
-	return db
+	return sqldbtest.New(t, "t8b_retention").DB
 }
 
 func newRepo(t *testing.T, db *sqldb.DB) (*PolicyRepository, *kernel.FakeClock) {
@@ -197,8 +157,7 @@ func TestIntegrationServiceThroughRepository(t *testing.T) {
 // listTables returns every table name of the test schema (DBA-style inventory).
 func listTables(t *testing.T, db *sqldb.DB) []string {
 	t.Helper()
-	rows, err := db.QueryContext(context.Background(),
-		"SELECT table_name FROM information_schema.tables WHERE table_schema = ?", db.Schema())
+	rows, err := db.QueryContext(context.Background(), db.Dialect.ListTablesSQL())
 	require.NoError(t, err)
 	defer func() { _ = rows.Close() }()
 	var out []string
@@ -224,7 +183,7 @@ func TestIntegrationTablePlanner(t *testing.T) {
 	require.NoError(t, err)
 	planner, err := rapp.NewTablePlanner(rapp.TablePlannerConfig{
 		DB:       db,
-		Dialect:  "mysql",
+		Dialect:  db.Dialect.Name(),
 		Location: shanghai,
 		Policies: svc,
 		Clock:    kernel.NewFakeClock(time.Date(2025, 3, 10, 10, 0, 0, 0, time.UTC)),

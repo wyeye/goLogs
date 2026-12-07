@@ -18,10 +18,13 @@ const (
 // the returned text (except for trailing text after the last statement that
 // contains no SQL), and every returned statement is terminated by ";".
 //
-// The DDL files shipped with goLogs only contain CREATE TABLE statements, so
-// this deliberately simple splitter is sufficient; it does handle "--", "#" and
-// "/* */" comments plus single-quote, double-quote and backtick quoting, which
-// is what makes the naive strings.Split(script, ";") approach wrong.
+// The DDL files shipped with goLogs only contain CREATE TABLE / CREATE INDEX
+// statements, so this deliberately simple splitter is sufficient; it does handle
+// "--", "#" and "/* */" comments plus single-quote, double-quote and backtick
+// quoting, which is what makes the naive strings.Split(script, ";") approach
+// wrong. Double quoting is what PostgreSQL's COLLATE "C" and quoted identifiers
+// need. Nested block comments (allowed by PostgreSQL) and dollar quoting are NOT
+// handled — the shipped DDL uses neither.
 func SplitStatements(src string) []string {
 	var (
 		out     []string

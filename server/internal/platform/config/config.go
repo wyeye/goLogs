@@ -147,6 +147,7 @@ type Config struct {
 	Roles     Roles     `yaml:"roles"`
 	Node      Node      `yaml:"node"`
 	HTTP      HTTP      `yaml:"http"`
+	Database  Database  `yaml:"database"`
 	MySQL     MySQL     `yaml:"mysql"`
 	Redis     Redis     `yaml:"redis"`
 	S3        S3        `yaml:"s3"`
@@ -203,12 +204,43 @@ type HTTP struct {
 	MetricsToken string `yaml:"metrics_token"`
 }
 
-// MySQL configures the relational database (MySQL 8.0 / GoldenDB).
+// Database configures the relational database (the metadata store, every
+// repository and the hot day tables). It is the dialect-neutral section;
+// the mysql section below is its backward-compatible alias, so an existing
+// configuration keeps working unchanged.
+type Database struct {
+	// Driver selects the SQL dialect: "mysql" (default), "goldendb" or
+	// "postgres" ("postgresql"/"pg" are accepted aliases).
+	Driver string `yaml:"driver"`
+	// DSN is the driver connection string: a go-sql-driver DSN for
+	// mysql/goldendb, e.g.
+	// "golog:secret@tcp(127.0.0.1:3306)/golog?parseTime=false", or a libpq DSN
+	// for postgres, e.g.
+	// "postgres://golog:secret@127.0.0.1:5432/golog?sslmode=disable".
+	DSN string `yaml:"dsn"`
+	// Schema is the PostgreSQL schema searched first (default "public"). It is
+	// applied as the session search_path. Ignored by mysql/goldendb, which take
+	// their schema from the DSN.
+	Schema string `yaml:"schema"`
+	// MaxOpenConns is the connection pool size (default 32).
+	MaxOpenConns int `yaml:"max_open_conns"`
+	// MaxIdleConns is the idle pool size (default 16).
+	MaxIdleConns int `yaml:"max_idle_conns"`
+	// ConnMaxLifetime is the maximum connection lifetime (default 30m).
+	ConnMaxLifetime Duration `yaml:"conn_max_lifetime"`
+	// ConnMaxIdleTime is the maximum idle time of a connection (default 5m).
+	ConnMaxIdleTime Duration `yaml:"conn_max_idle_time"`
+}
+
+// MySQL configures the relational database through its legacy (MySQL 8.0 /
+// GoldenDB) section. Every key is the backward-compatible alias of its database
+// counterpart; prefer the database section in new configurations.
 type MySQL struct {
 	// DSN is the go-sql-driver DSN, e.g.
 	// "golog:secret@tcp(127.0.0.1:3306)/golog?parseTime=false".
 	DSN string `yaml:"dsn"`
-	// Dialect is "mysql" (default) or "goldendb".
+	// Dialect is "mysql" (default) or "goldendb"; it is the alias of
+	// database.driver.
 	Dialect string `yaml:"dialect"`
 	// MaxOpenConns is the connection pool size (default 32).
 	MaxOpenConns int `yaml:"max_open_conns"`
@@ -218,6 +250,37 @@ type MySQL struct {
 	ConnMaxLifetime Duration `yaml:"conn_max_lifetime"`
 	// ConnMaxIdleTime is the maximum idle time of a connection (default 5m).
 	ConnMaxIdleTime Duration `yaml:"conn_max_idle_time"`
+}
+
+// ResolveDatabase returns the effective relational database settings: the
+// database section wins field by field and the legacy mysql section fills the
+// rest, so both spellings configure exactly the same pool.
+func (c Config) ResolveDatabase() Database {
+	out := c.Database
+	out.Driver = strings.ToLower(strings.TrimSpace(out.Driver))
+	if out.Driver == "" {
+		out.Driver = strings.ToLower(strings.TrimSpace(c.MySQL.Dialect))
+	}
+	if out.Driver == "" {
+		out.Driver = "mysql"
+	}
+	if out.DSN == "" {
+		out.DSN = c.MySQL.DSN
+	}
+	if out.MaxOpenConns == 0 {
+		out.MaxOpenConns = c.MySQL.MaxOpenConns
+	}
+	if out.MaxIdleConns == 0 {
+		out.MaxIdleConns = c.MySQL.MaxIdleConns
+	}
+	if out.ConnMaxLifetime == 0 {
+		out.ConnMaxLifetime = c.MySQL.ConnMaxLifetime
+	}
+	if out.ConnMaxIdleTime == 0 {
+		out.ConnMaxIdleTime = c.MySQL.ConnMaxIdleTime
+	}
+	out.Schema = strings.TrimSpace(out.Schema)
+	return out
 }
 
 // Redis configures the Redis client (DurableBuffer, leases, quota, Live Tail).
@@ -757,6 +820,9 @@ func Default() Config {
 			ConnMaxLifetime: Duration(30 * 60 * 1e9),
 			ConnMaxIdleTime: Duration(5 * 60 * 1e9),
 		},
+		// The pool defaults live in the mysql section (see ResolveDatabase), so
+		// an existing configuration keeps the exact same numbers and the keys
+		// `database: {}` stays empty.
 		Redis: Redis{
 			Addrs:        []string{"127.0.0.1:6379"},
 			Prefix:       "golog:",
@@ -1044,6 +1110,8 @@ func (c *Config) normalize() error {
 	if strings.TrimSpace(c.MySQL.Dialect) == "" {
 		c.MySQL.Dialect = "mysql"
 	}
+	c.Database.Driver = strings.ToLower(strings.TrimSpace(c.Database.Driver))
+	c.Database.Schema = strings.TrimSpace(c.Database.Schema)
 	if c.Buffer.TrimInterval == 0 {
 		c.Buffer.TrimInterval = Duration(60 * 1e9)
 	}

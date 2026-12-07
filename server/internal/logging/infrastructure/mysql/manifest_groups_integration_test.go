@@ -4,75 +4,29 @@ package mysql
 // changes for R1-019 (bounded Find), R1-002 (group-oriented compactable listing)
 // and R1-026 (a merge may not bypass the retention Janitor).
 //
-// They skip without GOLOG_TEST_MYSQL_ROOT_DSN (COMMON.md §3) and use their own
-// database so they never collide with the shared manifest contract suite of this
-// package or with another worker.
+// They use their own database (internal/platform/sqldbtest) so they never
+// collide with the shared manifest contract suite of this package or with
+// another worker.
 
 import (
-	"context"
-	"database/sql"
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
-	mysqldriver "github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/require"
 
 	"github.com/wyeye/goLogs/server/internal/logging/domain"
 	"github.com/wyeye/goLogs/server/internal/platform/sqldb"
+	"github.com/wyeye/goLogs/server/internal/platform/sqldbtest"
 	"github.com/wyeye/goLogs/server/pkg/kernel"
 )
 
-// fixesDBName is this worker's isolated database (PERF-COMMON.md: task id).
-const fixesDBName = "golog_test_perfb_fixes"
-
-// newFixesTestDB creates fixesDBName, applies the static DDL and drops the
-// database when the test ends.
+// newFixesTestDB creates the isolated golog_test_perfb_fixes database, applies the
+// static DDL and drops the database when the test ends. The dialect comes from
+// GOLOG_TEST_DB_DRIVER (internal/platform/sqldbtest).
 func newFixesTestDB(t *testing.T) *sqldb.DB {
 	t.Helper()
-	root := os.Getenv("GOLOG_TEST_MYSQL_ROOT_DSN")
-	if root == "" {
-		t.Skip("GOLOG_TEST_MYSQL_ROOT_DSN not set; skipping MySQL integration test")
-	}
-	cfg, err := mysqldriver.ParseDSN(root)
-	require.NoError(t, err)
-	adminCfg := *cfg
-	adminCfg.DBName = ""
-	adminDSN := adminCfg.FormatDSN()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	admin, err := sql.Open("mysql", adminDSN)
-	require.NoError(t, err)
-	defer func() { _ = admin.Close() }()
-	t.Cleanup(func() {
-		cctx, ccancel := context.WithTimeout(context.Background(), 60*time.Second)
-		defer ccancel()
-		admin2, aerr := sql.Open("mysql", adminDSN)
-		if aerr != nil {
-			return
-		}
-		defer func() { _ = admin2.Close() }()
-		_, _ = admin2.ExecContext(cctx, "DROP DATABASE IF EXISTS "+fixesDBName)
-	})
-	_, err = admin.ExecContext(ctx, "DROP DATABASE IF EXISTS "+fixesDBName)
-	require.NoError(t, err)
-	_, err = admin.ExecContext(ctx, "CREATE DATABASE "+fixesDBName+" CHARACTER SET utf8mb4 COLLATE utf8mb4_bin")
-	require.NoError(t, err)
-
-	dbCfg := *cfg
-	dbCfg.DBName = fixesDBName
-	db, err := sqldb.Open(context.Background(), sqldb.Config{
-		DSN:          dbCfg.FormatDSN(),
-		Dialect:      "mysql",
-		MaxOpenConns: 8,
-		MaxIdleConns: 4,
-	})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	require.NoError(t, sqldb.ApplyStaticDDL(ctx, db))
-	return db
+	return sqldbtest.New(t, "perfb_fixes").DB
 }
 
 // fixesHourUS is one hour in UTC microseconds.

@@ -63,7 +63,8 @@ type DDLPlan struct {
 type TablePlannerConfig struct {
 	// DB probes table existence. Required for MissingTables/Watch.
 	DB DayTableDB
-	// Dialect renders the day-table DDL ("mysql" default, "goldendb").
+	// Dialect renders the day-table DDL ("mysql" default, "goldendb",
+	// "postgres").
 	Dialect string
 	// Location is bucket_tz used for the receive-day buckets (default UTC).
 	Location *time.Location
@@ -265,7 +266,7 @@ func (p *TablePlanner) DDLPlan(ctx context.Context, now time.Time, days int, loc
 				Action: "DROP",
 				Kind:   kindLabel(kind),
 				Table:  table,
-				SQL:    "DROP TABLE IF EXISTS " + table + ";",
+				SQL:    migrations.DropTableSQL(p.cfg.Dialect, table),
 			}
 			out.Items = append(out.Items, item)
 			out.Statements = append(out.Statements, item.SQL)
