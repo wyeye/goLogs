@@ -127,6 +127,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
+	// database.ddl_dsn is only used lazily (an hourly day-table check), so a typo
+	// would otherwise go unnoticed until no table is created: reject it here for
+	// both config-check and a normal start (Start re-checks it as well).
+	if err := checkDDLDSN(cfg); err != nil {
+		fmt.Fprintf(stderr, "golog-server: %v\n", err)
+		return 1
+	}
+
 	if command == "config-check" {
 		fmt.Fprintf(stdout, "configuration %s is valid (secrets are redacted)\n\n%s", opts.configPath, cfg)
 		return 0

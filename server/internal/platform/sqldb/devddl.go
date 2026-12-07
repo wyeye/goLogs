@@ -18,7 +18,9 @@ import (
 // creating the metadata/control tables if they are missing. Statements are
 // executed one by one, so it does not need multiStatements.
 //
-// Dev/test only; production uses the DBA scripts.
+// golog-server calls it only with --auto-migrate (development). Production
+// creates the static tables through the DBA scripts or "golog-ddl apply
+// --with-static" (a scheduled job with a DDL account), which share this code.
 func ApplyStaticDDL(ctx context.Context, db *DB) error {
 	if err := db.check(); err != nil {
 		return err
@@ -100,8 +102,10 @@ func EnsureSecondaryIndexes(ctx context.Context, db *DB) error {
 }
 
 // CreateDayTable creates the day table of one kind (KindLog or KindSpan) for the
-// calendar date of day in loc, if it does not exist. Dev/test only; production
-// day tables come from "golog-ddl plan".
+// calendar date of day in loc, if it does not exist. The statement is an
+// idempotent CREATE TABLE IF NOT EXISTS. golog-server only calls it in
+// --auto-migrate (development); production day tables come from "golog-ddl plan"
+// (DBA) or "golog-ddl apply" (a scheduled job with a dedicated DDL account).
 func CreateDayTable(ctx context.Context, db *DB, kind DayTableKind, day time.Time, loc *time.Location) error {
 	if ctx == nil {
 		return fmt.Errorf("sqldb: nil context")

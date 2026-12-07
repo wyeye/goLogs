@@ -8,9 +8,12 @@
 //	golog-ddl plan    --from YYYY-MM-DD --days N [--tz ..] [--dialect ..] [--kinds log,span] [--with-static]
 //	golog-ddl expire  --keep-days N [--today YYYY-MM-DD] [--dsn DSN | --from --to] [--tz ..] [--dialect ..] [--kinds ..]
 //	golog-ddl check   --dsn DSN [--lookahead 3] [--today YYYY-MM-DD] [--tz ..] [--dialect ..] [--kinds ..]
+//	golog-ddl apply   --dsn DSN [--from YYYY-MM-DD] [--days 4] [--with-static] [--dry-run] [--tz ..] [--dialect ..] [--kinds ..]
 //
 // The command is pure standard library apart from the shared server packages:
-// only the DSN based modes (expire --dsn, check) talk to a database.
+// only the DSN based modes (expire --dsn, check, apply) talk to a database.
+// apply is the only command that executes DDL, and it only ever creates tables
+// (idempotent CREATE ... IF NOT EXISTS); it never drops or alters one.
 package main
 
 import (
@@ -49,6 +52,7 @@ Commands:
   plan     print CREATE TABLE statements for a range of hot day tables
   expire   print DROP TABLE statements for expired hot day tables
   check    verify that the static tables and upcoming day tables exist
+  apply    create the missing day tables (and, with --with-static, the static tables) in --dsn
 
 Common flags:
   --dialect mysql|goldendb|postgres
@@ -60,6 +64,7 @@ Examples:
   golog-ddl plan --from 2025-01-01 --days 30 --with-static
   golog-ddl expire --keep-days 7 --dsn 'user:pass@tcp(127.0.0.1:3306)/golog'
   golog-ddl check --dsn 'user:pass@tcp(127.0.0.1:3306)/golog' --lookahead 3
+  golog-ddl apply --dsn 'ddl_user:pass@tcp(127.0.0.1:3306)/golog' --days 7
   golog-ddl plan --dialect postgres --from 2025-01-01 --days 30 --with-static
 
 Run "golog-ddl <command> -h" for the flags of one command.
@@ -88,6 +93,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runExpire(args[1:], stdout, stderr)
 	case "check":
 		return runCheck(args[1:], stdout, stderr)
+	case "apply":
+		return runApply(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "golog-ddl: unknown command %q\n\n%s", args[0], usage)
 		return exitUsage

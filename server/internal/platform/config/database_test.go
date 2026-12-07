@@ -202,3 +202,63 @@ func TestDatabaseSectionRoundTripFile(t *testing.T) {
 	require.Equal(t, "postgres", cfg.ResolveDatabase().Driver)
 	require.Equal(t, "golog", cfg.Database.Schema, "the raw section is kept for printing")
 }
+
+const ddlDSNDocument = `
+roles: [collector]
+database:
+  driver: mysql
+  dsn: "app:app-pw@tcp(127.0.0.1:3306)/golog"
+  ddl_dsn: "ddl:ddl-pw@tcp(127.0.0.1:3306)/golog"
+redis:
+  addrs: ["127.0.0.1:6379"]
+`
+
+func TestDDLDSNIsOptionalAndResolved(t *testing.T) {
+	cfg, err := Parse([]byte(pgDocument))
+	require.NoError(t, err)
+	require.Empty(t, cfg.ResolveDatabase().DDLDSN, "no DDL account unless configured")
+
+	cfg, err = Parse([]byte(ddlDSNDocument))
+	require.NoError(t, err)
+	require.Equal(t, "ddl:ddl-pw@tcp(127.0.0.1:3306)/golog", cfg.ResolveDatabase().DDLDSN)
+}
+
+func TestDDLDSNEnvOverride(t *testing.T) {
+	t.Setenv(EnvDBDDLDSN, "ddl:env-pw@tcp(127.0.0.1:3306)/golog")
+	cfg, err := Parse([]byte(ddlDSNDocument))
+	require.NoError(t, err)
+	require.Equal(t, "ddl:env-pw@tcp(127.0.0.1:3306)/golog", cfg.ResolveDatabase().DDLDSN)
+}
+
+// The DDL account is a more powerful secret than the application account; it
+// must never be printed or logged.
+func TestDDLDSNIsRedacted(t *testing.T) {
+	cfg, err := Parse([]byte(ddlDSNDocument))
+	require.NoError(t, err)
+	red := cfg.Redacted()
+	require.Contains(t, red.Database.DDLDSN, RedactedString)
+	require.NotContains(t, red.Database.DDLDSN, "ddl-pw")
+	for _, out := range []string{cfg.String(), cfg.LogValue().String()} {
+		require.NotContains(t, out, "ddl-pw")
+		require.NotContains(t, out, "app-pw")
+	}
+}
+
+// The legacy mysql section keeps configuring the application account while
+// database.ddl_dsn adds the DDL account (the layout of deploy/golog.example.yaml).
+func TestDDLDSNWithLegacyMySQLSection(t *testing.T) {
+	doc := `
+roles: [collector]
+mysql:
+  dsn: "app:app-pw@tcp(127.0.0.1:3306)/golog"
+database:
+  ddl_dsn: "ddl:ddl-pw@tcp(127.0.0.1:3306)/golog"
+redis:
+  addrs: ["127.0.0.1:6379"]
+`
+	cfg, err := Parse([]byte(doc))
+	require.NoError(t, err)
+	db := cfg.ResolveDatabase()
+	require.Equal(t, "app:app-pw@tcp(127.0.0.1:3306)/golog", db.DSN)
+	require.Equal(t, "ddl:ddl-pw@tcp(127.0.0.1:3306)/golog", db.DDLDSN)
+}

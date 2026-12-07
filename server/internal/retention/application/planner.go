@@ -40,6 +40,14 @@ type DayTableDB interface {
 	CheckTables(ctx context.Context, tables []string) (missing []string, err error)
 }
 
+// DayTableCreator creates the hot day tables of the given calendar days (both
+// kinds, in loc) with a DDL-capable account. sqldb.DayTableCreator implements it
+// over database.ddl_dsn. Every implementation must be idempotent (CREATE TABLE
+// IF NOT EXISTS): the planner never asks for anything else.
+type DayTableCreator interface {
+	EnsureDayTables(ctx context.Context, days []time.Time, loc *time.Location) error
+}
+
 // DDLStatement is one entry of a DDL plan (web/src/api/types.ts DdlStatement).
 type DDLStatement struct {
 	Action string `json:"action"`
@@ -68,6 +76,10 @@ type TablePlannerConfig struct {
 	Dialect string
 	// Location is bucket_tz used for the receive-day buckets (default UTC).
 	Location *time.Location
+	// Creator creates the missing day tables when set (database.ddl_dsn).
+	// Only EnsureTables and Watch use it; MissingTables and CheckOnce (the /readyz
+	// probe) stay read-only. Nil = the DBA creates the tables.
+	Creator DayTableCreator
 	// Policies supplies hot_days for the DROP statements (optional; defaults
 	// are used when nil).
 	Policies PolicyResolver
@@ -142,25 +154,107 @@ func (p *TablePlanner) MissingTables(ctx context.Context, now time.Time, lookahe
 }
 
 // CheckOnce runs MissingTables with the configured lookahead and reports the
-// result through OnMissing. It is also the /readyz entry point.
+// result through OnMissing. It is also the /readyz entry point, so it never
+// creates anything.
 func (p *TablePlanner) CheckOnce(ctx context.Context) ([]string, error) {
 	missing, err := p.MissingTables(ctx, p.cfg.Clock.Now(), p.cfg.LookaheadDays, p.cfg.Location)
 	if err != nil {
 		return nil, err
 	}
+	p.report(missing)
+	return missing, nil
+}
+
+// report publishes the missing tables (gauge callback and warning log).
+func (p *TablePlanner) report(missing []string) {
 	if p.cfg.OnMissing != nil {
 		p.cfg.OnMissing(len(missing), missing)
 	}
 	if len(missing) > 0 && p.cfg.Logger != nil {
 		p.cfg.Logger.Warn("retention: hot day tables are missing", "count", len(missing), "tables", missing)
 	}
-	return missing, nil
 }
 
-// Watch runs CheckOnce immediately and then every WatchInterval until ctx is
-// cancelled.
+// HasCreator reports whether the planner can create missing day tables itself.
+func (p *TablePlanner) HasCreator() bool { return p.cfg.Creator != nil }
+
+// EnsureTables creates the missing day tables of today..today+lookaheadDays with
+// the configured Creator and returns the tables that are still missing. Without
+// a Creator it is MissingTables.
+//
+// Creation is fail-soft: when the Creator fails (DDL account unreachable, rights
+// missing, ...) the error is logged and the still-missing tables are returned,
+// exactly as if the DBA had not created them yet. Several nodes may race to
+// create the same table; the tables are re-checked after a failure, and a table
+// that exists by then counts as created.
+func (p *TablePlanner) EnsureTables(ctx context.Context, now time.Time, lookaheadDays int, loc *time.Location) ([]string, error) {
+	missing, err := p.MissingTables(ctx, now, lookaheadDays, loc)
+	if err != nil || len(missing) == 0 || p.cfg.Creator == nil {
+		return missing, err
+	}
+	if loc == nil {
+		loc = p.cfg.Location
+	}
+	days := p.missingDays(now, lookaheadDays, loc, missing)
+	createErr := p.cfg.Creator.EnsureDayTables(ctx, days, loc)
+	// Re-check whatever the outcome: it is the source of truth, and it absorbs
+	// the race with another node that created the same tables.
+	still, err := p.MissingTables(ctx, now, lookaheadDays, loc)
+	if err != nil {
+		return nil, err
+	}
+	if p.cfg.Logger != nil {
+		created := len(missing) - len(still)
+		switch {
+		case createErr != nil && len(still) > 0:
+			p.cfg.Logger.Error("retention: creating hot day tables with the DDL account failed; "+
+				"hand the plan to the DBA (golog-ddl plan) or fix database.ddl_dsn",
+				"err", createErr, "created", created, "still_missing", still)
+		case created > 0:
+			p.cfg.Logger.Info("retention: hot day tables created with the DDL account",
+				"created", created, "days", len(days))
+		}
+	}
+	return still, nil
+}
+
+// missingDays returns the distinct calendar days (in loc, ascending) that have at
+// least one of the missing tables.
+func (p *TablePlanner) missingDays(now time.Time, lookaheadDays int, loc *time.Location, missing []string) []time.Time {
+	want := make(map[string]bool, len(missing))
+	for _, m := range missing {
+		want[m] = true
+	}
+	today := calendarDay(now, loc)
+	var days []time.Time
+	for i := 0; i <= lookaheadDays; i++ {
+		day := today.AddDate(0, 0, i)
+		for _, kind := range sqldb.DayTableKinds() {
+			if want[sqldb.DayTableName(kind.Prefix(), day, loc)] {
+				days = append(days, day)
+				break
+			}
+		}
+	}
+	return days
+}
+
+// ensureOnce is one Watch round: create what is missing (when a Creator is
+// configured) and publish what is still missing.
+func (p *TablePlanner) ensureOnce(ctx context.Context) error {
+	missing, err := p.EnsureTables(ctx, p.cfg.Clock.Now(), p.cfg.LookaheadDays, p.cfg.Location)
+	if err != nil {
+		return err
+	}
+	p.report(missing)
+	return nil
+}
+
+// Watch runs one round immediately and then every WatchInterval until ctx is
+// cancelled. A round creates the missing tables first when a Creator is
+// configured, then reports what is still missing.
 func (p *TablePlanner) Watch(ctx context.Context) {
-	if _, err := p.CheckOnce(ctx); err != nil && ctx.Err() == nil && p.cfg.Logger != nil {
+	if err := p.ensureOnce(ctx); err != nil && ctx.Err() == nil && p.cfg.Logger != nil {
 		p.cfg.Logger.Error("retention: missing table check failed", "err", err)
 	}
 	t := time.NewTicker(p.cfg.WatchInterval)
@@ -170,7 +264,7 @@ func (p *TablePlanner) Watch(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if _, err := p.CheckOnce(ctx); err != nil && ctx.Err() == nil && p.cfg.Logger != nil {
+			if err := p.ensureOnce(ctx); err != nil && ctx.Err() == nil && p.cfg.Logger != nil {
 				p.cfg.Logger.Error("retention: missing table check failed", "err", err)
 			}
 		}

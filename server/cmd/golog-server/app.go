@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -560,6 +561,40 @@ func (a *App) needsBuffer() bool {
 	return r.Has(config.RoleCollector) || r.Has(config.RoleChunker) || r.Has(config.RoleIndexer)
 }
 
+// dayTableCreator returns the creator of the hot day tables over the dedicated DDL
+// account (database.ddl_dsn), or nil when none is configured (the DBA or
+// "golog-ddl apply" creates them). It does not connect: the creator opens a
+// short-lived DDL connection per call.
+func (a *App) dayTableCreator() (retentionapp.DayTableCreator, error) {
+	dbCfg := a.cfg.ResolveDatabase()
+	if strings.TrimSpace(dbCfg.DDLDSN) == "" {
+		return nil, nil
+	}
+	c, err := sqldb.NewDayTableCreator(sqldb.Config{
+		DSN:     dbCfg.DDLDSN,
+		Dialect: dbCfg.Driver,
+		Schema:  dbCfg.Schema,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("golog-server: database.ddl_dsn: %w", err)
+	}
+	return c, nil
+}
+
+// checkDDLDSN validates database.ddl_dsn without connecting (nil when unset).
+func checkDDLDSN(cfg *config.Config) error {
+	dbCfg := cfg.ResolveDatabase()
+	if strings.TrimSpace(dbCfg.DDLDSN) == "" {
+		return nil
+	}
+	if _, err := sqldb.NewDayTableCreator(sqldb.Config{
+		DSN: dbCfg.DDLDSN, Dialect: dbCfg.Driver, Schema: dbCfg.Schema,
+	}); err != nil {
+		return fmt.Errorf("database.ddl_dsn: %w", err)
+	}
+	return nil
+}
+
 // ensureTables verifies (or, in --auto-migrate mode, creates) the static tables
 // and the upcoming hot day tables. In production the tables are pre-created by a
 // DBA: a missing STATIC table is a fatal startup error with the exact golog-ddl
@@ -596,10 +631,16 @@ func (a *App) ensureTables(ctx context.Context) error {
 	if usesHotTables || a.opts.AutoMigrate {
 		now := time.Now().In(a.loc)
 		lookahead := a.cfg.Retention.DDLLookaheadDays
+		creator, err := a.dayTableCreator()
+		if err != nil {
+			return err
+		}
 		checker, err := retentionapp.NewTablePlanner(retentionapp.TablePlannerConfig{
 			DB:       a.db,
 			Dialect:  dialect,
 			Location: a.loc,
+			Creator:  creator,
+			Logger:   a.log,
 		})
 		if err != nil {
 			return fmt.Errorf("golog-server: build day-table checker: %w", err)
@@ -608,8 +649,29 @@ func (a *App) ensureTables(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("golog-server: check hot day tables: %w", err)
 		}
-		if len(dayMissing) > 0 {
-			if !a.opts.AutoMigrate {
+		switch {
+		case len(dayMissing) == 0:
+		case a.opts.AutoMigrate:
+			// Development: the application account creates the tables itself.
+			for d := 0; d <= lookahead; d++ {
+				if err := sqldb.CreateDayTables(ctx, a.db, now.AddDate(0, 0, d), a.loc); err != nil {
+					return fmt.Errorf("golog-server: create hot day tables: %w", err)
+				}
+			}
+			a.log.Warn("hot day tables created (development --auto-migrate)",
+				"days", lookahead+1, "bucket_tz", a.cfg.BucketTZ)
+		default:
+			if checker.HasCreator() {
+				// database.ddl_dsn: create the missing day tables with the
+				// dedicated DDL account (the application account stays DML-only).
+				// Fail-soft like the DBA path: whatever could not be created is
+				// only the warning below, never a startup failure.
+				dayMissing, err = checker.EnsureTables(ctx, now, lookahead, a.loc)
+				if err != nil {
+					return fmt.Errorf("golog-server: ensure hot day tables: %w", err)
+				}
+			}
+			if len(dayMissing) > 0 {
 				// docs/storage.md §4.2: a missing day table is a warning, never a
 				// startup failure — otherwise a restart or rollout during a late
 				// DBA batch would crash-loop every hot-table role. /readyz keeps
@@ -619,15 +681,7 @@ func (a *App) ensureTables(ctx context.Context) error {
 					"count", len(dayMissing), "tables", dayMissing,
 					"hint", fmt.Sprintf("golog-ddl plan --dialect %s --tz %s --from %s --days %d",
 						dialect, a.cfg.BucketTZ, now.Format("2006-01-02"), lookahead+1))
-				return a.ensureMetaBoth(ctx)
 			}
-			for d := 0; d <= lookahead; d++ {
-				if err := sqldb.CreateDayTables(ctx, a.db, now.AddDate(0, 0, d), a.loc); err != nil {
-					return fmt.Errorf("golog-server: create hot day tables: %w", err)
-				}
-			}
-			a.log.Warn("hot day tables created (development --auto-migrate)",
-				"days", lookahead+1, "bucket_tz", a.cfg.BucketTZ)
 		}
 	}
 

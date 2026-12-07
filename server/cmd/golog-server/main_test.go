@@ -147,3 +147,27 @@ func TestParseFlags(t *testing.T) {
 	require.Equal(t, "all", opts.roles)
 	require.True(t, opts.autoMigrate)
 }
+
+// database.ddl_dsn is only used lazily (hourly), so config-check must catch a
+// malformed value up front, without echoing its password.
+func TestConfigCheckRejectsMalformedDDLDSN(t *testing.T) {
+	doc := validDoc + `
+database:
+  ddl_dsn: "ddl:s3cr3t-ddl-pw@tcp(127.0.0.1:3306)db"
+`
+	code, stdout, stderr := runCLI("config-check", "--config", writeConfig(t, doc))
+	require.Equal(t, 1, code, stderr)
+	require.Contains(t, stderr, "database.ddl_dsn")
+	require.NotContains(t, stdout+stderr, "s3cr3t-ddl-pw")
+}
+
+func TestConfigCheckAcceptsDDLDSNAndRedactsIt(t *testing.T) {
+	doc := validDoc + `
+database:
+  ddl_dsn: "ddl:s3cr3t-ddl-pw@tcp(127.0.0.1:3306)/db"
+`
+	code, stdout, stderr := runCLI("config-check", "--config", writeConfig(t, doc))
+	require.Equal(t, 0, code, stderr)
+	require.Contains(t, stdout, "ddl_dsn: ddl:***redacted***@tcp(127.0.0.1:3306)/db")
+	require.NotContains(t, stdout, "s3cr3t-ddl-pw")
+}

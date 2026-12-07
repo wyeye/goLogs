@@ -69,6 +69,8 @@ docker run -d --name golog \
    的 `day_tables` 为非关键告警并发布 `golog_hot_missing_tables`，Indexer 对该批退避
    重试（超过 `indexer.missing_table_skip_after` 后跳过并记录缺口待回放）。否则一次
    晚到的 DBA 建表会把所有热表角色打成崩溃循环（[storage.md](storage.md) §4.2）；
+   配置了 `database.ddl_dsn` 时，启动会先用该 DDL 账号补建缺失的日表（见 §4“进程内自动建日表”），
+   仍建不出来的才按上面的 WARN 处理；
 4. 写入/校验 `sys_meta`（`schema_version`、`bucket_tz`，不一致拒绝启动）；
 5. 连接 Redis（Ping）；
 6. 需要分段的角色按 `storage.type` 创建对象存储客户端：`s3`（默认，`s3.create_bucket`
@@ -135,6 +137,7 @@ context（SSE 处理器观察到后关闭流并返回），再继续排空；排
 | `GOLOG_CONFIG` | 默认配置文件路径（默认 `./golog.yaml`） |
 | `GOLOG_MYSQL_DSN` / `GOLOG_MYSQL_DIALECT` | `mysql.dsn` / `mysql.dialect`（向后兼容别名） |
 | `GOLOG_DB_DSN` / `GOLOG_DB_DRIVER` / `GOLOG_DB_SCHEMA` | `database.dsn` / `database.driver` / `database.schema`（方言中立写法；`driver` 取 `mysql`/`goldendb`/`postgres`） |
+| `GOLOG_DB_DDL_DSN` | `database.ddl_dsn`（可选：只用于建日表的 DDL 账号，见 §4） |
 | `GOLOG_REDIS_ADDRS`（逗号分隔）/ `GOLOG_REDIS_USERNAME` / `GOLOG_REDIS_PASSWORD` / `GOLOG_REDIS_DB` / `GOLOG_REDIS_PREFIX` | `redis.*` |
 | `GOLOG_S3_ENDPOINT` / `GOLOG_S3_ACCESS_KEY` / `GOLOG_S3_SECRET_KEY` / `GOLOG_S3_BUCKET` / `GOLOG_S3_REGION` / `GOLOG_S3_USE_SSL` / `GOLOG_S3_PATH_STYLE` | `s3.*` |
 | `GOLOG_STORAGE_TYPE` / `GOLOG_STORAGE_LOCAL_DIR` | `storage.type` / `storage.local.dir` |
@@ -214,7 +217,8 @@ Redis 是写入路径的关键依赖（承担 Streams 持久缓冲、去重、�
 
 ## 4. 关系库 / DBA 要求
 
-应用账号只有 DML 权限，**所有表由 DBA 预建**（[storage.md](storage.md) §4.2）。
+应用账号只有 DML 权限，**所有表由 DBA 预建，或由持有 DDL 账号的定时任务 `golog-ddl apply` 建**
+（[storage.md](storage.md) §4.2）。
 应用启动与每小时巡检未来 `ddl_lookahead_days` 天（默认 3）的日表：
 
 ```bash
@@ -226,6 +230,8 @@ golog-ddl plan --dialect goldendb --tz Asia/Shanghai --from 2025-01-01 --days 30
 golog-ddl expire --keep-days 15 --dsn '…' --today 2025-01-31
 # 上线前自检（缺表退出码 2）
 golog-ddl check --dsn '…' --lookahead 3 --tz Asia/Shanghai
+# 直接建表（见下“自动建日表”）
+golog-ddl apply --dsn '<DDL 账号>' --days 7 --tz Asia/Shanghai
 ```
 
 方言由 `--dialect` 选择（`mysql` 默认 / `goldendb` / `postgres`）：PostgreSQL 的
@@ -252,6 +258,77 @@ DBA 侧还需要：MySQL 8.0 / GoldenDB（READ-COMMITTED、`lower_case_table_nam
 规划；备份 `chunk_manifest`、`app`、`app_key`、`retention_policy` 等元数据表
 （对象存储是日志唯一事实来源，日表可重建；角色用 `storage.type: local` 时同样要备份
 `storage.local.dir` 整个目录，见 §2.3）。
+
+### 自动建日表（`golog-ddl apply`）
+
+不想每月手工评审执行 `plan` 的输出时，用定时任务以**独立的 DDL 账号**执行 `golog-ddl apply`，
+`golog-server` 的应用账号仍然只有 DML：
+
+```bash
+# 先看会建什么（不执行任何语句）
+golog-ddl apply --dialect goldendb --dsn '<DDL 账号 DSN>' --tz Asia/Shanghai --days 7 --dry-run
+# 每天执行一次：补齐 今天..今天+6 的日表（默认 --from 为 --tz 下的今天）
+golog-ddl apply --dialect goldendb --dsn '<DDL 账号 DSN>' --tz Asia/Shanghai --days 7
+# 首次上线：同时建静态表并补缺失的索引/列
+golog-ddl apply --dialect goldendb --dsn '<DDL 账号 DSN>' --tz Asia/Shanghai --days 7 --with-static
+```
+
+- 只会**新建**：每条语句都是 `CREATE TABLE IF NOT EXISTS`，已存在的表一律跳过；**从不 `DROP`/改表**，
+  过期清理仍用 `expire` 输出脚本交人确认。重复执行是安全的；定时任务请设置不并发（K8s `concurrencyPolicy: Forbid`），PostgreSQL 并发建同名表偶尔会撞系统目录唯一键。
+- 账号权限（已在 MySQL 与 PostgreSQL 上实测）：只建日表时 `CREATE` 即可。账号有 `SELECT` 时，`apply` 会先探测
+  哪些表已存在，输出“新建 N / 已存在 M”并支持 `--dry-run`；**没有 `SELECT` 时**探测不可用，`apply` 退化为对
+  每张表执行 `CREATE TABLE IF NOT EXISTS` 并如实说明（无法区分新建/已存在），`--dry-run` 则直接报错而不是猜。
+  `--with-static` 还要 `ALTER`、`INDEX` 与 `SELECT`（补索引/列前要查目录视图，MySQL 的 `information_schema`
+  只显示账号有权限的表）。该账号只放在定时任务里，不要配进 `golog-server`。
+- `--tz` 必须与服务端 `bucket_tz` 一致，否则日表日期会错位。`--days` 建议 ≥ `ddl_lookahead_days + 1`
+  的 2 倍，这样任务连续失败几天也不会缺表。
+- 输出不含 DSN；任一语句失败时退出码为 1，已创建的表会先打印出来。
+- Kubernetes CronJob 示例：`schedule: "10 0 * * *"`，容器命令 `golog-ddl apply --dsn "$DDL_DSN" --days 7`，
+  `DDL_DSN` 从 Secret 注入；之后用 `golog-ddl check`（缺表退出码 2）做告警兜底。
+
+### 进程内自动建日表（`database.ddl_dsn`，可选）
+
+不想维护定时任务时，可以让 `golog-server` 自己补建日表，但**仍然不给应用账号 DDL 权限**：
+另配一个只用于建表的 DDL 账号，写进 `database.ddl_dsn`（或环境变量 `GOLOG_DB_DDL_DSN`）：
+
+```yaml
+database:
+  driver: goldendb
+  dsn: "golog_app:***@tcp(db:3306)/golog"      # 应用账号：只有 DML
+  ddl_dsn: "golog_ddl:***@tcp(db:3306)/golog"  # DDL 账号：只需 CREATE（见下）
+retention:
+  ddl_lookahead_days: 3
+  ddl_watch_interval: 1h
+```
+
+- **何时建**：每个进程启动时（凡是用到热表的角色），以及 `retention` 角色每 `ddl_watch_interval`
+  一轮的巡检。只补 `今天..今天+ddl_lookahead_days` 里缺的日表；`/readyz` 的探测仍然只读，
+  不会因为探活触发 DDL。
+- **只建不删**：只执行 `CREATE TABLE IF NOT EXISTS`；**不建静态表、不 `DROP`、不改表**。
+  静态表仍由 DBA 一次性建好（`golog-ddl static`，或 `golog-ddl apply --with-static`），过期清理仍用 `expire`。
+- **不持有 DDL 连接**：每次建表现开一个短连接，用完即关；`golog-server` 平时只有应用账号的连接池。
+  DDL 库不可达不会让启动失败：连接超时约 5 秒（黑洞地址实测 5.0s），之后行为退回到“缺表只告警”
+  （`golog_hot_missing_tables > 0`，日志 `creating hot day tables with the DDL account failed`），恢复后下一轮巡检自动补上。
+- **DDL 账号的最小权限**（实测）：
+  - MySQL / GoldenDB：`GRANT CREATE ON <库>.* TO ddl 账号`，不需要 `SELECT`/`INSERT`/`DROP`/`ALTER`
+    （进程内建表只发 `CREATE TABLE IF NOT EXISTS`，存在性由应用账号探测）。应用账号 `GRANT SELECT, INSERT, UPDATE, DELETE`
+    是库级授权，新表自动可用。
+  - PostgreSQL：表归创建者所有，**必须**给应用角色配默认权限，否则应用读不到新建的日表：
+
+    ```sql
+    GRANT USAGE, CREATE ON SCHEMA public TO golog_ddl;
+    ALTER DEFAULT PRIVILEGES FOR ROLE golog_ddl IN SCHEMA public
+      GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO golog_app;
+    ```
+
+    PG 没有“只能建表”的权限：表的所有者天然能 `DROP` 和读取它，所以 DDL 角色对自己建的日表有这些权利
+    （服务端代码从不执行）；应用角色仍然不能建表或删表。
+- **多节点安全**：几个节点同时建同一张表时，失败后会重新检查，表已存在就算成功。
+- **两种方式二选一即可**：已有定时 `golog-ddl apply` 的环境不必再配 `ddl_dsn`；两者同时存在也不冲突（都是幂等的）。
+- `ddl_dsn` 与 `dsn` 必须是同一个库、同一方言（`driver`/`schema` 共用）；配置打印与日志中该 DSN 的密码会被脱敏。
+- 写错会**启动即失败**：`golog-server config-check` 与正常启动都会解析 `ddl_dsn`（只解析、不连接），格式错误直接报
+  `database.ddl_dsn: …`，而不是等到每小时巡检才在日志里发现“永远建不出表”。账号密码错误、权限不足这类连接期问题则仍是
+  “只告警”，不阻止启动。
 
 ## 5. 健康检查、指标与告警
 

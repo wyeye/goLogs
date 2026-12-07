@@ -17,6 +17,9 @@ const (
 	// EnvDBDSN overrides database.dsn (contains the DB password). It is the
 	// dialect-neutral successor of GOLOG_MYSQL_DSN.
 	EnvDBDSN = "GOLOG_DB_DSN"
+	// EnvDBDDLDSN overrides database.ddl_dsn (the dedicated DDL account used to
+	// create the hot day tables; contains its password).
+	EnvDBDDLDSN = "GOLOG_DB_DDL_DSN"
 	// EnvDBDriver overrides database.driver (mysql|goldendb|postgres).
 	EnvDBDriver = "GOLOG_DB_DRIVER"
 	// EnvDBSchema overrides database.schema (the PostgreSQL schema).
@@ -131,6 +134,7 @@ var envOverrides = []envOverride{
 	{EnvMySQLDSN, stringSetter(func(c *Config) *string { return &c.MySQL.DSN })},
 	{"GOLOG_MYSQL_DIALECT", stringSetter(func(c *Config) *string { return &c.MySQL.Dialect })},
 	{EnvDBDSN, stringSetter(func(c *Config) *string { return &c.Database.DSN })},
+	{EnvDBDDLDSN, stringSetter(func(c *Config) *string { return &c.Database.DDLDSN })},
 	{EnvDBDriver, stringSetter(func(c *Config) *string { return &c.Database.Driver })},
 	{EnvDBSchema, stringSetter(func(c *Config) *string { return &c.Database.Schema })},
 	{EnvRedisAddrs, listSetter(func(c *Config) *[]string { return &c.Redis.Addrs })},

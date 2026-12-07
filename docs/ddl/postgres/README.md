@@ -69,7 +69,28 @@ CREATE DATABASE golog TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE
   竞争的窗口，`golog-ddl plan` 一次性建表建索引即可。需要在线补索引时由 DBA 手工用
   `CREATE INDEX CONCURRENTLY`。
 
-## 5. 验证
+## 5. 应用角色与 DDL 角色（`database.ddl_dsn` / `golog-ddl apply`）
+
+PG 的表归创建者所有，且没有库级“对未来表授权”：DDL 角色建出的日表，应用角色默认**看不到**。
+用 `ALTER DEFAULT PRIVILEGES` 一次性配好（以 DBA 身份执行，`public` 换成实际 schema）：
+
+```sql
+CREATE ROLE golog_app LOGIN PASSWORD '…';   -- 应用角色：只有 DML
+CREATE ROLE golog_ddl LOGIN PASSWORD '…';   -- DDL 角色：只用于建日表
+GRANT USAGE ON SCHEMA public TO golog_app;
+GRANT USAGE, CREATE ON SCHEMA public TO golog_ddl;
+-- DDL 角色以后建的每张表，自动授给应用角色
+ALTER DEFAULT PRIVILEGES FOR ROLE golog_ddl IN SCHEMA public
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO golog_app;
+-- 已存在的静态表（由 DBA 建）也授给应用角色
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO golog_app;
+```
+
+注意：PG 的表所有者始终可以 `DROP` 与读取自己的表，所以 DDL 角色对它建的日表有这些权利
+（`golog-server` 与 `golog-ddl apply` 从不执行）。应用角色不能建表、不能删表。
+`server/internal/platform/sqldb/daycreator_test.go` 在真实 PG 上断言了这套授权可用。
+
+## 6. 验证
 
 `server/migrations/postgres_integration_test.go`（`GOLOG_TEST_PG_ROOT_DSN` 开启）在真实 PG 上执行全部
 DDL，断言：表/索引存在、`trace_id = ''` 读回仍是 0 字节（无空格补齐）、`COLLATE "C"` 下大小写敏感的唯一键、

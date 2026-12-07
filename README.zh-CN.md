@@ -194,6 +194,9 @@ make e2e
 # 生成静态表与未来 N 天热表 DDL 供 DBA 执行
 golog-ddl plan --dialect mysql --tz Asia/Shanghai --from 2026-01-01 --days 30 --with-static
 
+# 或由持有独立 DDL 账号的定时任务直接建表（只建不删、幂等）
+golog-ddl apply --dialect mysql --dsn "$DDL_DSN" --tz Asia/Shanghai --days 7
+
 # 上线前校验配置并排查不安全默认值
 golog-server config-check --config /etc/golog/golog.yaml
 

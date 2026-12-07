@@ -83,6 +83,13 @@ mysql:
   conn_max_lifetime: 30m
   conn_max_idle_time: 5m
 
+# Optional: let golog-server create the hot day tables itself with a dedicated
+# DDL account while the application account above stays DML-only
+# (docs/operations.md §4). Same database and dialect as mysql.dsn; prefer the
+# GOLOG_DB_DDL_DSN environment variable over writing the password here.
+# database:
+#   ddl_dsn: "golog_ddl:CHANGE_ME@tcp(127.0.0.1:13306)/golog?parseTime=false"
+
 redis:
   # One address = standalone, master_name = sentinel, several = cluster
   # (docs/operations.md §3). Redis must run with AOF enabled

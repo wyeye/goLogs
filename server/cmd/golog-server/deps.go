@@ -253,8 +253,13 @@ func (a *App) buildServices() error {
 	}
 
 	if has(config.RoleRetention) || has(config.RoleQuery) {
+		creator, err := a.dayTableCreator()
+		if err != nil {
+			return err
+		}
 		planner, err := retentionapp.NewTablePlanner(retentionapp.TablePlannerConfig{
 			DB:            a.db,
+			Creator:       creator,
 			Dialect:       cfg.ResolveDatabase().Driver,
 			Location:      a.loc,
 			Policies:      policies,

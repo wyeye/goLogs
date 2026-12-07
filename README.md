@@ -194,6 +194,9 @@ In production, split `golog-server` roles and have your DBA pre-create tables vi
 # Generate static + daily hot-table DDL for DBA execution
 golog-ddl plan --dialect mysql --tz Asia/Shanghai --from 2026-01-01 --days 30 --with-static
 
+# Or let a scheduled job with a dedicated DDL account create them (create-only, idempotent, never drops)
+golog-ddl apply --dialect mysql --dsn "$DDL_DSN" --tz Asia/Shanghai --days 7
+
 # Validate configuration before rollout
 golog-server config-check --config /etc/golog/golog.yaml
 

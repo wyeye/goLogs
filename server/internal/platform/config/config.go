@@ -268,6 +268,16 @@ type Database struct {
 	ConnMaxLifetime Duration `yaml:"conn_max_lifetime"`
 	// ConnMaxIdleTime is the maximum idle time of a connection (default 5m).
 	ConnMaxIdleTime Duration `yaml:"conn_max_idle_time"`
+	// DDLDSN is the optional connection string of a dedicated DDL account
+	// (same format as DSN, same driver and database). When set, golog-server
+	// creates the missing hot day tables itself (at start-up and in the hourly
+	// retention check) over a short-lived connection opened with this account;
+	// the application account (DSN) keeps DML rights only. It only ever runs
+	// CREATE TABLE IF NOT EXISTS: day tables are never dropped and static
+	// tables are never created through it. Empty (default) = the DBA or
+	// "golog-ddl apply" creates the tables (docs/storage.md §4.2). Prefer
+	// GOLOG_DB_DDL_DSN over the file; it contains a password.
+	DDLDSN string `yaml:"ddl_dsn"`
 }
 
 // MySQL configures the relational database through its legacy (MySQL 8.0 /

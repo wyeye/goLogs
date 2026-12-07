@@ -16,6 +16,7 @@ func (c Config) Redacted() Config {
 	out := c
 	out.MySQL.DSN = maskDSN(c.MySQL.DSN)
 	out.Database.DSN = maskDSN(c.Database.DSN)
+	out.Database.DDLDSN = maskDSN(c.Database.DDLDSN)
 	out.Redis.Password = mask(c.Redis.Password)
 	out.S3.AccessKey = mask(c.S3.AccessKey)
 	out.S3.SecretKey = mask(c.S3.SecretKey)

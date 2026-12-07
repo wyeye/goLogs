@@ -177,7 +177,7 @@ ORDER BY bucket_start_us ASC, service ASC LIMIT batch_limit
 应用账号只有 DML，无 DDL 权限。
 
 1. `golog-ddl plan --dialect goldendb --from 2025-01-01 --days 30` 输出建表脚本（日表 + 索引）；
-2. DBA 评审并按月/周批量执行；
+2. DBA 评审并按月/周批量执行；或者由定时任务用**独立 DDL 账号**执行 `golog-ddl apply --dsn … --days 7`（只 `CREATE TABLE IF NOT EXISTS`，从不 `DROP`，见 [operations.md](operations.md) §4）——应用账号仍然只有 DML；或者配置 `database.ddl_dsn`，由 `golog-server` 用该 DDL 账号在启动与每小时巡检时自行补建未来 `ddl_lookahead_days` 天的日表（同样只 `CREATE TABLE IF NOT EXISTS`，不持有 DDL 连接，失败退回告警）；
 3. 应用启动与每小时巡检未来 `ddl_lookahead_days`（默认 3）天的日表是否存在：
    - 缺失 → 指标 `golog_hot_missing_tables` > 0，`/readyz` 返回告警（不致命，不影响采集）；
 4. 过期：`golog-ddl expire --keep-days 7` 输出 `DROP TABLE` 脚本，交 DBA 执行；应用只更新清单状态并从 S3 删除过期分段。保留边界与 `ExpiredTables`/路由一致：`today - hot_days` 当天仍在热查询窗口内，DDL 计划的 `DROP` 从 `today - hot_days - 1` 开始（`/ops/ddl-plan` 的两个过期日同理）。
