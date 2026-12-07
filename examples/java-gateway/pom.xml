@@ -38,7 +38,7 @@
     </dependency>
     <!-- The goLogs SDK: filter, logback appender, RestTemplate propagation, @Traced. -->
     <dependency>
-      <groupId>cn.wyeye.golog</groupId>
+      <groupId>io.github.wyeye</groupId>
       <artifactId>golog-spring-boot3-starter</artifactId>
       <version>${golog.version}</version>
     </dependency>

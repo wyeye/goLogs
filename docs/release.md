@@ -9,7 +9,7 @@
 | 服务端二进制 & 镜像 | GitHub Releases + GHCR | `ghcr.io/wyeye/gologs` | `v0.1.0` | [release-server.yml](../.github/workflows/release-server.yml) |
 | Go SDK（核心） | `proxy.golang.org` + GitHub Releases | `github.com/wyeye/goLogs/sdk/go` | `sdk/go/v0.1.0` | [release-go.yml](../.github/workflows/release-go.yml) |
 | Go SDK（Gin 中间件） | `proxy.golang.org` + GitHub Releases | `github.com/wyeye/goLogs/sdk/go/middleware/gin` | `sdk/go/middleware/gin/v0.1.0` | [release-go.yml](../.github/workflows/release-go.yml) |
-| Java SDK（9 个模块 + `golog-all`） | Maven Central（Sonatype Central Portal） | `cn.wyeye.golog:*` | `sdk/java/v0.1.0` | [release-java.yml](../.github/workflows/release-java.yml) |
+| Java SDK（9 个模块 + `golog-all`） | Maven Central（Sonatype Central Portal） | `io.github.wyeye:*` | `sdk/java/v0.1.0` | [release-java.yml](../.github/workflows/release-java.yml) |
 | Python SDK | PyPI | `golog-sdk` | `sdk/python/v0.1.0` | [release-python.yml](../.github/workflows/release-python.yml) |
 
 > **推荐首次发布顺序**：先推送代码到 GitHub 默认分支（`main`）并确认 CI 全绿，然后依次发布：
@@ -35,9 +35,7 @@
 
 ### 2.3 Java Maven Central（Sonatype Central Portal）
 
-1. 登录 [Sonatype Central Portal](https://central.sonatype.com/)，验证命名空间：
-   - **沿用 `cn.wyeye.golog`**：在 Central Portal 添加命名空间 `cn.wyeye`（或 `cn.wyeye.golog`），按页面提示在 `wyeye.cn` DNS 中添加一条 TXT 记录即可完成验证。
-   - **备选（无需自有域名 DNS）**：若希望直接使用 GitHub 账号自动验证，可选择命名空间 `io.github.wyeye`，并将 `sdk/java/` 各 `pom.xml` 中的 `<groupId>` 从 `cn.wyeye.golog` 批量替换为 `io.github.wyeye`（Java package 名无需改动）。
+1. 使用 GitHub 账号（`wyeye`）直接登录 [Sonatype Central Portal](https://central.sonatype.com/)，系统会自动验证并授予命名空间 **`io.github.wyeye`**，**无需自有域名或 DNS TXT 验证**。
 2. 在 Central Portal **Account → Generate User Token** 生成发布令牌（获得 `username` 与 `password`）。
 3. 生成并发布 GPG 签名公钥（Maven Central 强制要求 `.asc` 签名）：
    ```bash
@@ -119,7 +117,7 @@
 4. 消费端验证（发布后约 10–30 分钟同步至 Maven Central）：
    ```xml
    <dependency>
-     <groupId>cn.wyeye.golog</groupId>
+     <groupId>io.github.wyeye</groupId>
      <artifactId>golog-spring-boot3-starter</artifactId>
      <version>0.1.0</version>
    </dependency>

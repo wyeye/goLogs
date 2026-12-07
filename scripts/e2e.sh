@@ -155,7 +155,7 @@ log "building examples/go-inventory"
   || die "go-inventory build failed"
 
 log "building the Java examples"
-SDK_REPO="$HOME/.m2/repository/cn/wyeye/golog"
+SDK_REPO="$HOME/.m2/repository/io/github/wyeye"
 if [[ $GOLOG_E2E_SDK_INSTALL == 1 ]] \
    || [[ ! -f "$SDK_REPO/golog-spring-boot3-starter/0.1.0-SNAPSHOT/golog-spring-boot3-starter-0.1.0-SNAPSHOT.jar" ]] \
    || [[ ! -f "$SDK_REPO/golog-spring-boot2-starter/0.1.0-SNAPSHOT/golog-spring-boot2-starter-0.1.0-SNAPSHOT.jar" ]]; then

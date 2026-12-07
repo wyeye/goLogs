@@ -34,7 +34,7 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/
 | 语言 | 公网安装方式（发版后） | 源码安装（发版前 / 本地开发） |
 |---|---|---|
 | Go | `go get github.com/wyeye/goLogs/sdk/go@v0.1.0`（Gin 适配：`github.com/wyeye/goLogs/sdk/go/middleware/gin@v0.1.0`） | `go get github.com/wyeye/goLogs/sdk/go@<commit>` 或本地 `replace` |
-| Java | Maven Central：`cn.wyeye.golog:*`（正式版如 `0.1.0`，单 jar 下载见 GitHub Releases） | 在 `sdk/java` 执行 `mvn -B install`（JDK 17）装入本地仓库 |
+| Java | Maven Central：`io.github.wyeye:*`（正式版如 `0.1.0`，单 jar 下载见 GitHub Releases） | 在 `sdk/java` 执行 `mvn -B install`（JDK 17）装入本地仓库 |
 | Python | PyPI：`pip install golog-sdk`（可选 extras：`[flask]`/`[django]`/`[fastapi]`/`[requests]`/`[httpx]`/`[aiohttp]`） | `pip install ./sdk/python` |
 
 ### Go（Go ≥ 1.23）
@@ -60,7 +60,7 @@ r := gin.New(); r.Use(gologgin.Middleware(cl))   // import gologgin ".../sdk/go/
 
 ```xml
 <dependency>
-  <groupId>cn.wyeye.golog</groupId>
+  <groupId>io.github.wyeye</groupId>
   <artifactId>golog-spring-boot3-starter</artifactId>   <!-- Boot 2.x 用 golog-spring-boot2-starter -->
   <version>0.1.0-SNAPSHOT</version>
 </dependency>

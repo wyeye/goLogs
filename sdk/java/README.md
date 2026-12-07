@@ -58,47 +58,47 @@ Coordinates:
 
 ```xml
 <dependency>
-  <groupId>cn.wyeye.golog</groupId>
+  <groupId>io.github.wyeye</groupId>
   <artifactId>golog-core</artifactId>
   <version>0.1.0-SNAPSHOT</version>
 </dependency>
 <dependency>
-  <groupId>cn.wyeye.golog</groupId>
+  <groupId>io.github.wyeye</groupId>
   <artifactId>golog-logback</artifactId>
   <version>0.1.0-SNAPSHOT</version>
 </dependency>
 <!-- or, for Log4j2: -->
 <dependency>
-  <groupId>cn.wyeye.golog</groupId>
+  <groupId>io.github.wyeye</groupId>
   <artifactId>golog-log4j2</artifactId>
   <version>0.1.0-SNAPSHOT</version>
 </dependency>
 <!-- or, for the legacy log4j 1.2 API (no backend switch): -->
 <dependency>
-  <groupId>cn.wyeye.golog</groupId>
+  <groupId>io.github.wyeye</groupId>
   <artifactId>golog-log4j1</artifactId>
   <version>0.1.0-SNAPSHOT</version>
 </dependency>
 <!-- servlet filter for Spring Boot 2.x / javax.servlet containers: -->
 <dependency>
-  <groupId>cn.wyeye.golog</groupId>
+  <groupId>io.github.wyeye</groupId>
   <artifactId>golog-servlet-javax</artifactId>
   <version>0.1.0-SNAPSHOT</version>
 </dependency>
 <!-- or for Spring Boot 3.x / jakarta.servlet containers: -->
 <dependency>
-  <groupId>cn.wyeye.golog</groupId>
+  <groupId>io.github.wyeye</groupId>
   <artifactId>golog-servlet-jakarta</artifactId>
   <version>0.1.0-SNAPSHOT</version>
 </dependency>
 <!-- the Spring Boot starters (pick ONE, matching the Boot major version): -->
 <dependency>
-  <groupId>cn.wyeye.golog</groupId>
+  <groupId>io.github.wyeye</groupId>
   <artifactId>golog-spring-boot2-starter</artifactId>
   <version>0.1.0-SNAPSHOT</version>
 </dependency>
 <dependency>
-  <groupId>cn.wyeye.golog</groupId>
+  <groupId>io.github.wyeye</groupId>
   <artifactId>golog-spring-boot3-starter</artifactId>
   <version>0.1.0-SNAPSHOT</version>
 </dependency>
@@ -256,7 +256,7 @@ mirrored into `MDC` through a `ContextListener`. Notes specific to log4j 1.x:
 
 ```xml
 <dependency>
-  <groupId>cn.wyeye.golog</groupId>
+  <groupId>io.github.wyeye</groupId>
   <artifactId>golog-all</artifactId>
   <version>0.1.0-SNAPSHOT</version>
 </dependency>

@@ -107,7 +107,7 @@ slog.ErrorContext(ctx, "create order failed", "err", err, "order_id", id)   // �
 - 中间件：`golog/middleware/nethttp`（服务端提取 `traceparent`、创建 SERVER span、回写 `X-Trace-Id`、捕获 panic 记录为 ERROR span；`http.target` 仅路径、`http.ErrAbortHandler` 原样再 panic，见 §1.10）；`golog/middleware/gin`（独立 Go module `github.com/wyeye/goLogs/sdk/go/middleware/gin`，包名 `gologgin`，路由名取 `c.FullPath()`，未匹配路由统一记为 `unmatched`，避免核心模块引入 gin 依赖）；路由名低基数依赖 `http.Request.Pattern`（Go 1.23+），因此 `sdk/go` 模块要求 `go 1.23`，非 `ServeMux` 路由须用 `WithRouteFunc`；客户端 `golog.WrapTransport(http.RoundTripper)` 注入 `traceparent` 并创建 CLIENT span。
 - 无第三方依赖（仅标准库），以便业务引入无冲突。
 
-## 3. Java SDK（Maven 多模块，包名 `cn.wyeye.golog`，groupId `cn.wyeye.golog`）
+## 3. Java SDK（Maven 多模块，包名 `cn.wyeye.golog`，groupId `io.github.wyeye`）
 
 | 模块 | 内容 | 依赖 |
 |---|---|---|

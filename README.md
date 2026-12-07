@@ -114,7 +114,7 @@ All SDKs share protocol **v1** ([docs/protocol.md](docs/protocol.md)) and are ve
 **Public package coordinates** (automated release pipelines configured in [docs/release.md](docs/release.md)):
 
 - **Go**: `go get github.com/wyeye/goLogs/sdk/go` (and `github.com/wyeye/goLogs/sdk/go/middleware/gin`)
-- **Java (Maven Central)**: `cn.wyeye.golog:golog-spring-boot3-starter` / `golog-spring-boot2-starter` / `golog-all`
+- **Java (Maven Central)**: `io.github.wyeye:golog-spring-boot3-starter` / `golog-spring-boot2-starter` / `golog-all`
 - **Python (PyPI)**: `pip install golog-sdk` (optional extras: `[flask]`, `[django]`, `[fastapi]`, `[requests]`, `[httpx]`, `[aiohttp]`)
 - **Container Image (GHCR)**: `ghcr.io/wyeye/gologs`
 

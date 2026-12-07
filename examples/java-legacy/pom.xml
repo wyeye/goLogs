@@ -39,7 +39,7 @@
       <artifactId>spring-boot-starter-web</artifactId>
     </dependency>
     <dependency>
-      <groupId>cn.wyeye.golog</groupId>
+      <groupId>io.github.wyeye</groupId>
       <artifactId>golog-spring-boot2-starter</artifactId>
       <version>${golog.version}</version>
     </dependency>

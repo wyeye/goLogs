@@ -114,7 +114,7 @@ make e2e
 **公网安装坐标**（自动化发布流程见 [docs/release.md](docs/release.md)）：
 
 - **Go**：`go get github.com/wyeye/goLogs/sdk/go`（Gin 适配：`github.com/wyeye/goLogs/sdk/go/middleware/gin`）
-- **Java（Maven Central）**：`cn.wyeye.golog:golog-spring-boot3-starter` / `golog-spring-boot2-starter` / `golog-all`
+- **Java（Maven Central）**：`io.github.wyeye:golog-spring-boot3-starter` / `golog-spring-boot2-starter` / `golog-all`
 - **Python（PyPI）**：`pip install golog-sdk`（可选扩展：`[flask]`、`[django]`、`[fastapi]`、`[requests]`、`[httpx]`、`[aiohttp]`）
 - **容器镜像（GHCR）**：`ghcr.io/wyeye/gologs`
 

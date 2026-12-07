@@ -3,8 +3,8 @@ module github.com/wyeye/goLogs/sdk/go/middleware/gin
 go 1.23
 
 require (
-	github.com/wyeye/goLogs/sdk/go v0.0.0
 	github.com/gin-gonic/gin v1.10.0
+	github.com/wyeye/goLogs/sdk/go v0.1.0
 )
 
 require (
