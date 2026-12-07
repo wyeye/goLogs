@@ -102,7 +102,67 @@ See [docs/examples.md](docs/examples.md) for manual walkthrough steps.
 
 ---
 
-## SDKs & Instrumentation
+## Integration Guide & SDKs
+
+### Integration Flow
+
+```text
+Application (Logging Framework / HTTP Middleware / OTLP Agent)
+  ──▶ SDK Async Batching / OTLP Export (Authorization: Bearer <api_key>)
+  ──▶ Collector Auth, Dedupe & Quotas ──▶ Redis Streams (returns 202)
+  ──▶ Hot Tables in Seconds (WARN+ / sampled spans) · S3 Archive (≤5m) · Live Tail (SSE)
+```
+
+Onboarding any service takes three steps:
+
+1. **Issue an Ingest Key**: Create an application and key in the Web Console Admin tab or via the Admin API above (plaintext is returned once; used for `Authorization: Bearer` auth and per-app rate/quota isolation).
+2. **Set 3 Required Variables**: Provide `GOLOG_ENDPOINT` (Collector base URL, **without** `/api/v1`), `GOLOG_API_KEY`, and `GOLOG_SERVICE` (console aggregation key; optionally `GOLOG_ENV`, `GOLOG_VERSION`) via environment variables or app config.
+3. **Wire an SDK or Zero-Code OTLP, then Verify**: Add a native SDK (shipping to `/api/v1/ingest/logs` and `/api/v1/ingest/spans`) or attach an OTel Agent (exporting to `/v1/logs` and `/v1/traces`). Emit a `WARN`/`ERROR` log and confirm it appears within seconds in the Services & Logs views.
+
+**Minimal Integration Snippets**:
+
+- **Go** (`slog` + inbound middleware + outbound propagation):
+  ```go
+  cfg, err := golog.ConfigFromEnv()
+  if err != nil { log.Fatal(err) }
+  cl, err := golog.New(cfg)
+  if err != nil { log.Fatal(err) }
+  defer cl.Close(5 * time.Second) // required to flush queued records on exit
+
+  slog.SetDefault(slog.New(cl.Handler()))
+  httpClient := &http.Client{Transport: golog.WrapTransport(cl, nil)}
+  http.ListenAndServe(addr, nethttp.Middleware(cl)(mux)) // for Gin: gologgin.Middleware(cl)
+  ```
+- **Java (Spring Boot 2 / 3)**: Add the matching starter and configure `application.yml` to auto-wire the servlet filter, log appender, and outbound HTTP propagation (non-Boot / Log4j 1.x apps can drop in the single `golog-all` JAR and declare `GologAppender`):
+  ```yaml
+  golog:
+    endpoint: ${GOLOG_ENDPOINT}
+    api-key: ${GOLOG_API_KEY}
+    service: order-svc
+  ```
+- **Python** (attaches to root logger; see [sdk/python/README.md](sdk/python/README.md) for web/HTTP adapters):
+  ```python
+  import golog
+  golog.init()    # reads GOLOG_*
+  golog.install() # attaches golog.Handler to the root logger
+  ```
+- **Zero-Code OTLP/HTTP** (e.g. OpenTelemetry Java Agent):
+  ```bash
+  export OTEL_SERVICE_NAME=order-svc
+  export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+  export OTEL_EXPORTER_OTLP_ENDPOINT=https://logs.example.com
+  export OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer <ingest-key>"
+  java -javaagent:opentelemetry-javaagent.jar -jar app.jar
+  ```
+
+### Key Mechanics & Gotchas
+
+- **Automatic Log–Trace Correlation**: Inbound middleware extracts W3C `traceparent` (or starts a sampled trace), binds `trace_id`/`span_id` into context/MDC, and echoes `X-Trace-Id`; outbound wrappers inject `traceparent`. Logs always carry `trace_id` regardless of trace sampling, and error spans are reported by default.
+- **Non-Blocking Delivery**: Sensitive fields are masked before entering a bounded in-memory queue; a background worker sends gzipped batches with idempotent `batch_id` and backoff retries. When full, `DEBUG`/`INFO` are dropped first (`WARN+` get reserved space) — logging never blocks or throws. Inspect `cl.Stats()` / `Golog.get().stats()` / `golog.stats()` for drop/error counts.
+- **Visibility Expectations**: Live Tail is real time; `WARN+` logs and sampled spans are searchable in seconds; `INFO`/`DEBUG` appear in historical search after S3 sealing (default ≤ 5 min).
+- **Lifecycle Caveats**: Java and Python flush automatically on exit, while **Go must explicitly call `defer cl.Close(...)`**; multi-process Python (Gunicorn/Uvicorn) must call `golog.init()` in the worker startup hook; Spring Boot starter stays inactive if `golog.endpoint` is unset, and must not be combined with the OTel Java Agent.
+
+### SDKs & Installation
 
 All SDKs share protocol **v1** ([docs/protocol.md](docs/protocol.md)) and are verified against a common cross-language conformance suite ([`sdk/testdata/protocol/serialization.json`](sdk/testdata/protocol/serialization.json)).
 
@@ -120,7 +180,7 @@ All SDKs share protocol **v1** ([docs/protocol.md](docs/protocol.md)) and are ve
 - **Python (PyPI)**: `pip install golog-sdk` (optional extras: `[flask]`, `[django]`, `[fastapi]`, `[requests]`, `[httpx]`, `[aiohttp]`)
 - **Container Image (GHCR, `linux/amd64` + `linux/arm64`)**: `docker pull ghcr.io/wyeye/gologs:0.1.0`
 
-See [docs/sdk-quickstart.md](docs/sdk-quickstart.md) for one-page onboarding.
+See [docs/sdk-quickstart.md](docs/sdk-quickstart.md) for the one-page onboarding checklist & compatibility matrix, and [docs/sdk-design.md](docs/sdk-design.md) for full SDK internals.
 
 ---
 

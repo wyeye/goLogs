@@ -102,7 +102,67 @@ make e2e
 
 ---
 
-## 多语言 SDK 与接入
+## 接入逻辑与多语言 SDK
+
+### 接入流程
+
+```text
+业务应用（日志框架 / HTTP 中间件 / OTLP Agent）
+  ──▶ SDK 异步批量上报 / OTLP 导出（Authorization: Bearer <api_key>）
+  ──▶ Collector 鉴权、去重与限流 ──▶ 落盘 Redis Streams（返回 202）
+  ──▶ 热表秒级可查（WARN+ / 采样 Span）· S3 全量封存（≤5min）· Live Tail 实时推送
+```
+
+业务服务接入统一只需三步：
+
+1. **签发采集 Key**：在 Web 控制台管理页或通过上文 Admin API 创建应用并签发 Key（明文仅返回一次，用于上报鉴权与按应用限流/配额隔离）。
+2. **配置三项必填参数**：通过环境变量（推荐）或配置文件提供 `GOLOG_ENDPOINT`（Collector 基址，**不含** `/api/v1`）、`GOLOG_API_KEY`、`GOLOG_SERVICE`（控制台按服务名聚合；建议补充 `GOLOG_ENV`、`GOLOG_VERSION`）。
+3. **接入 SDK 或零代码 OTLP，并验证接通**：按语言引入原生 SDK（上报至 `/api/v1/ingest/logs` 与 `/api/v1/ingest/spans`）或直接挂载 OTel Agent（导出至 `/v1/logs` 与 `/v1/traces`）。启动后打印一条 `WARN`/`ERROR` 日志，秒级即可在控制台“服务”与“日志”页确认接通。
+
+**最小接入示例**：
+
+- **Go**（`slog` + 入站中间件 + 出站传播）：
+  ```go
+  cfg, err := golog.ConfigFromEnv()
+  if err != nil { log.Fatal(err) }
+  cl, err := golog.New(cfg)
+  if err != nil { log.Fatal(err) }
+  defer cl.Close(5 * time.Second) // 必须显式关闭，避免退出丢尾部队列
+
+  slog.SetDefault(slog.New(cl.Handler()))
+  httpClient := &http.Client{Transport: golog.WrapTransport(cl, nil)}
+  http.ListenAndServe(addr, nethttp.Middleware(cl)(mux)) // Gin 用 gologgin.Middleware(cl)
+  ```
+- **Java（Spring Boot 2 / 3）**：引入对应 Starter 后在 `application.yml` 配置即可自动装配 Filter、日志 Appender 与出站传播（传统非 Boot / Log4j 1.x 项目可只放单个 `golog-all` JAR 并在日志配置里声明 `GologAppender`）：
+  ```yaml
+  golog:
+    endpoint: ${GOLOG_ENDPOINT}
+    api-key: ${GOLOG_API_KEY}
+    service: order-svc
+  ```
+- **Python**（挂到 root logger，Web/HTTP 适配见 [sdk/python/README.md](sdk/python/README.md)）：
+  ```python
+  import golog
+  golog.init()    # 读取 GOLOG_*
+  golog.install() # 挂载 golog.Handler 到 root logger
+  ```
+- **零代码 OTLP/HTTP**（如 OpenTelemetry Java Agent）：
+  ```bash
+  export OTEL_SERVICE_NAME=order-svc
+  export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+  export OTEL_EXPORTER_OTLP_ENDPOINT=https://logs.example.com
+  export OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer <ingest-key>"
+  java -javaagent:opentelemetry-javaagent.jar -jar app.jar
+  ```
+
+### 核心机制与注意点
+
+- **日志与链路自动关联**：入站中间件提取 W3C `traceparent`（无则按采样率新建）并同步 `trace_id`/`span_id` 到上下文/MDC，响应头自动回写 `X-Trace-Id`；出站客户端自动注入 `traceparent`。日志始终携带 `trace_id`（不受采样影响），错误 Span 默认全量上报。
+- **不阻塞业务**：日志经敏感字段脱敏后写入进程内有界队列，后台线程批量 gzip 压缩并携带幂等 `batch_id` 上报与退避重试；队列满时优先丢弃 `DEBUG`/`INFO`（`WARN+` 享有预留），绝不阻塞业务或抛异常，可通过 `cl.Stats()` / `Golog.get().stats()` / `golog.stats()` 查看丢弃与错误计数。
+- **可见性预期**：Live Tail 实时推送；`WARN+` 与采样 Span 秒级可查；`INFO`/`DEBUG` 在 S3 分段封存后可历史检索（默认 ≤ 5 分钟）。
+- **生命周期注意**：Java 与 Python 自动关停刷盘，**Go 必须显式 `defer cl.Close(...)`**；Python 多进程（Gunicorn/Uvicorn）须在 worker 启动钩子里调用 `golog.init()`；Spring Boot 缺 `golog.endpoint` 时 Starter 静默不启用，且切勿与 OTel Java Agent 同时开启。
+
+### 多语言 SDK 与安装
 
 三语言 SDK 统一实现上报协议 **v1**（[docs/protocol.md](docs/protocol.md)），并通过同一套跨语言一致性测试向量校验（[`sdk/testdata/protocol/serialization.json`](sdk/testdata/protocol/serialization.json)）。
 
@@ -120,7 +180,7 @@ make e2e
 - **Python（PyPI）**：`pip install golog-sdk`（可选扩展：`[flask]`、`[django]`、`[fastapi]`、`[requests]`、`[httpx]`、`[aiohttp]`）
 - **容器镜像（GHCR，`linux/amd64` + `linux/arm64`）**：`docker pull ghcr.io/wyeye/gologs:0.1.0`
 
-业务接入一页纸请见 [docs/sdk-quickstart.md](docs/sdk-quickstart.md)。
+完整接入一页纸与版本兼容矩阵见 [docs/sdk-quickstart.md](docs/sdk-quickstart.md)，SDK 详细设计见 [docs/sdk-design.md](docs/sdk-design.md)。
 
 ---
 
