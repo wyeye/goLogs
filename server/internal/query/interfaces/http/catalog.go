@@ -4,12 +4,12 @@ import (
 	"net/http"
 	"strings"
 
-	queryapp "github.com/wyeye/goLogs/server/internal/query/application"
+	"github.com/wyeye/goLogs/server/internal/query/interfaces/queryparams"
 )
 
 // listServices implements GET /services?from=&to= (docs/api.md §5).
 func (h *Handler) listServices(w http.ResponseWriter, r *http.Request) {
-	rng, aerr := parseRange(r)
+	rng, aerr := queryparams.ParseRange(r.URL.Query())
 	if aerr != nil {
 		h.writeError(w, r, aerr)
 		return
@@ -45,23 +45,9 @@ func (h *Handler) listInstances(w http.ResponseWriter, r *http.Request) {
 // statsOverview implements GET /stats/overview?from=&to=&service=&step=1h
 // (docs/api.md §5).
 func (h *Handler) statsOverview(w http.ResponseWriter, r *http.Request) {
-	rng, aerr := parseRange(r)
+	rng, service, step, aerr := queryparams.ParseStatsParams(r.URL.Query())
 	if aerr != nil {
 		h.writeError(w, r, aerr)
-		return
-	}
-	service := strings.TrimSpace(r.URL.Query().Get("service"))
-	if strings.Contains(service, ",") {
-		h.writeError(w, r, invalidParam("service", "service must be a single service name here", nil))
-		return
-	}
-	step := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("step")))
-	switch step {
-	case "", queryapp.StatsStep:
-		step = queryapp.StatsStep
-	default:
-		h.writeError(w, r, invalidParam("step", "only step=1h is supported",
-			map[string]any{"value": step}))
 		return
 	}
 	ctx, cancel := h.requestContext(r)

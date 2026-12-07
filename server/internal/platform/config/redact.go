@@ -26,6 +26,16 @@ func (c Config) Redacted() Config {
 			out.HTTP.ConsoleTokens[i] = RedactedString
 		}
 	}
+	if len(c.Query.MCP.Tokens) > 0 {
+		out.Query.MCP.Tokens = make([]MCPToken, len(c.Query.MCP.Tokens))
+		copy(out.Query.MCP.Tokens, c.Query.MCP.Tokens)
+		for i := range out.Query.MCP.Tokens {
+			out.Query.MCP.Tokens[i].Token = mask(out.Query.MCP.Tokens[i].Token)
+			out.Query.MCP.Tokens[i].TokenFile = mask(out.Query.MCP.Tokens[i].TokenFile)
+			out.Query.MCP.Tokens[i].Apps = append([]string(nil), out.Query.MCP.Tokens[i].Apps...)
+			out.Query.MCP.Tokens[i].Services = append([]string(nil), out.Query.MCP.Tokens[i].Services...)
+		}
+	}
 	// Copy the slices that the caller may otherwise share with the redacted
 	// copy, so nothing can leak a secret by aliasing.
 	out.Redis.Addrs = append([]string(nil), c.Redis.Addrs...)

@@ -700,7 +700,74 @@ type Query struct {
 	MaxLimit int `yaml:"max_limit"`
 	// Window overrides the per-query window limits of docs/api.md §2.
 	Window Window `yaml:"window"`
+	// MCP configures the read-only MCP endpoint of the query role
+	// (docs/mcp.md). It is off by default.
+	MCP MCP `yaml:"mcp"`
 }
+
+// MCP configures the Agent-facing MCP endpoint (docs/mcp.md).
+//
+// The endpoint is mounted at POST /mcp when Enabled and authenticates every
+// request with its own Bearer tokens; it never reuses the console token.
+type MCP struct {
+	// Enabled mounts POST /mcp on the query role (default false).
+	Enabled bool `yaml:"enabled"`
+	// MaxResultBytes bounds one tool result (default 65536). Oversized list
+	// results are cut from the tail and flagged with truncated=true + hint.
+	MaxResultBytes int `yaml:"max_result_bytes"`
+	// DefaultLimit is the page size used when a tool call omits `limit`
+	// (default 20). Explicit values follow the page rules (min(query.max_limit,
+	// 1000)).
+	DefaultLimit int `yaml:"default_limit"`
+	// RateLimitPerMin bounds the tools/call requests per token per minute
+	// (default 60; 0 disables the limit).
+	RateLimitPerMin int `yaml:"rate_limit_per_min"`
+	// AllowedOrigins lists extra browser origins accepted by the Origin check
+	// (scheme://host[:port] or bare host). The request's own origin is always
+	// accepted; every other origin is rejected (DNS-rebinding protection).
+	AllowedOrigins []string `yaml:"allowed_origins"`
+	// Tokens are the MCP credentials with their service scope. At least one is
+	// required when Enabled, unless http.auth_disabled is set.
+	Tokens []MCPToken `yaml:"tokens"`
+}
+
+// MCPToken is one MCP credential (docs/mcp.md §4).
+//
+// Scope: Apps (application names) and Services (service names) are merged; at
+// least one of them must be set, otherwise the configuration is rejected so a
+// forgotten scope cannot silently mean "everything". Apps: ["*"] grants every
+// service.
+type MCPToken struct {
+	// Name identifies the token in the audit log (never the token itself).
+	Name string `yaml:"name"`
+	// Token is the Bearer token (at least 16 characters).
+	Token string `yaml:"token"`
+	// TokenFile reads the token from a file (one non-comment line). Exactly one
+	// of Token/TokenFile must be set.
+	TokenFile string `yaml:"token_file"`
+	// Apps are the application names whose services the token may read.
+	Apps []string `yaml:"apps"`
+	// Services are explicit service names merged into the resolved scope.
+	Services []string `yaml:"services"`
+
+	// tokenResolved marks a token loaded from TokenFile, so validation accepts
+	// Token and TokenFile being set together only in that case.
+	tokenResolved bool
+}
+
+// MCP defaults (docs/mcp.md §4).
+const (
+	// DefaultMCPMaxResultBytes bounds one MCP tool result.
+	DefaultMCPMaxResultBytes = 65536
+	// DefaultMCPDefaultLimit is the MCP page size when limit is omitted.
+	DefaultMCPDefaultLimit = 20
+	// DefaultMCPRateLimitPerMin is the per-token tools/call budget.
+	DefaultMCPRateLimitPerMin = 60
+	// MinMCPTokenLen is the shortest accepted MCP token.
+	MinMCPTokenLen = 16
+	// MaxMCPResultBytes is the largest accepted max_result_bytes (4 MiB).
+	MaxMCPResultBytes = 4 << 20
+)
 
 // Window holds the query window limits (docs/api.md §2). Hot/cold retention and
 // hot_min_level come from the retention section.
@@ -913,6 +980,14 @@ func Default() Config {
 			FooterWarmInterval:    Duration(60 * 1e9),
 			FooterDiskCacheDir:    "", // disk L2 off
 			FooterDiskCacheBytes:  Size(2 << 30),
+
+			// Agent-facing MCP endpoint (docs/mcp.md): off unless configured.
+			MCP: MCP{
+				Enabled:         false,
+				MaxResultBytes:  DefaultMCPMaxResultBytes,
+				DefaultLimit:    DefaultMCPDefaultLimit,
+				RateLimitPerMin: DefaultMCPRateLimitPerMin,
+			},
 		},
 		Logging: Logging{Level: "info"},
 	}
@@ -1019,6 +1094,9 @@ func (c *Config) normalize() error {
 		c.HTTP.ConsoleTokens = append(c.HTTP.ConsoleTokens, tokens...)
 	}
 	c.HTTP.ConsoleTokens = normalizeTokens(c.HTTP.ConsoleTokens)
+	if err := c.normalizeMCP(); err != nil {
+		return err
+	}
 
 	if c.Redis.Prefix == "" {
 		c.Redis.Prefix = "golog:"
@@ -1125,6 +1203,36 @@ func normalizeKeyPrefix(raw string) string {
 		return "dlq/"
 	}
 	return p + "/"
+}
+
+// normalizeMCP trims the MCP token entries and resolves every token_file. An
+// entry with both token and token_file, or neither, is left for Validate to
+// report.
+func (c *Config) normalizeMCP() error {
+	for i := range c.Query.MCP.Tokens {
+		tok := &c.Query.MCP.Tokens[i]
+		tok.Name = strings.TrimSpace(tok.Name)
+		tok.Apps = normalizeTokens(tok.Apps)
+		tok.Services = normalizeTokens(tok.Services)
+		tok.TokenFile = strings.TrimSpace(tok.TokenFile)
+		tok.Token = strings.TrimSpace(tok.Token)
+		if tok.TokenFile != "" && tok.Token != "" {
+			return fmt.Errorf("config: query.mcp.tokens[%d]: set only one of token and token_file", i)
+		}
+		if tok.TokenFile == "" {
+			continue
+		}
+		lines, err := readTokensFile(tok.TokenFile)
+		if err != nil {
+			return fmt.Errorf("config: query.mcp.tokens[%d].token_file: %w", i, err)
+		}
+		if len(lines) != 1 {
+			return fmt.Errorf("config: query.mcp.tokens[%d].token_file %q: want exactly one token, got %d", i, tok.TokenFile, len(lines))
+		}
+		tok.Token = lines[0]
+		tok.tokenResolved = true
+	}
+	return nil
 }
 
 // readTokensFile reads one token per line, ignoring blank lines and comments.

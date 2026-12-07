@@ -38,6 +38,9 @@ const (
 	CodeForbidden = "FORBIDDEN"
 	// CodeNotFound reports a missing resource.
 	CodeNotFound = "NOT_FOUND"
+	// CodeForbiddenService reports a query for a service outside the scope of an
+	// MCP token (docs/mcp.md). The details list the services the token may read.
+	CodeForbiddenService = "FORBIDDEN_SERVICE"
 	// CodeRateLimited reports a throttled query.
 	CodeRateLimited = "RATE_LIMITED"
 	// CodeQueryBusy reports a query that could not get a process-wide cold-read

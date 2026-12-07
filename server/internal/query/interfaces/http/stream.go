@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/wyeye/goLogs/server/internal/platform/httpx"
+	"github.com/wyeye/goLogs/server/internal/query/interfaces/queryparams"
 )
 
 // SSE wire format of docs/api.md §3.5 and web/mock/server.mjs.
@@ -29,22 +30,22 @@ const (
 func (h *Handler) streamLogs(w http.ResponseWriter, r *http.Request) {
 	if h.deps.Tail == nil {
 		h.writeError(w, r, &apiError{
-			status:  http.StatusServiceUnavailable,
-			code:    httpx.CodeBackendUnavailable,
-			message: "live tail is not available on this node",
+			Status:  http.StatusServiceUnavailable,
+			Code:    httpx.CodeBackendUnavailable,
+			Message: "live tail is not available on this node",
 		})
 		return
 	}
 	if !httpx.SupportsFlush(w) {
 		h.writeError(w, r, &apiError{
-			status:  http.StatusInternalServerError,
-			code:    httpx.CodeInternal,
-			message: "this HTTP transport does not support streaming",
+			Status:  http.StatusInternalServerError,
+			Code:    httpx.CodeInternal,
+			Message: "this HTTP transport does not support streaming",
 		})
 		return
 	}
 	q := r.URL.Query()
-	services, aerr := parseServices(r, MaxStreamServices)
+	services, aerr := queryparams.ParseServices(q, MaxStreamServices)
 	if aerr != nil {
 		h.writeError(w, r, aerr)
 		return
@@ -54,7 +55,7 @@ func (h *Handler) streamLogs(w http.ResponseWriter, r *http.Request) {
 			"at least one service is required for live tail", nil))
 		return
 	}
-	levelMin, aerr := parseLevel("level_min", q.Get("level_min"), 0)
+	levelMin, aerr := queryparams.ParseLevel("level_min", q.Get("level_min"), 0)
 	if aerr != nil {
 		h.writeError(w, r, aerr)
 		return
@@ -64,10 +65,10 @@ func (h *Handler) streamLogs(w http.ResponseWriter, r *http.Request) {
 		// Redis Pub/Sub subscriptions and watch-key renewals per node.
 		w.Header().Set("Retry-After", "5")
 		h.writeError(w, r, &apiError{
-			status:  http.StatusServiceUnavailable,
-			code:    CodeTooManyStreams,
-			message: "too many concurrent live tail streams on this node; retry later",
-			details: map[string]any{"max_streams": h.cfg.MaxStreams},
+			Status:  http.StatusServiceUnavailable,
+			Code:    CodeTooManyStreams,
+			Message: "too many concurrent live tail streams on this node; retry later",
+			Details: map[string]any{"max_streams": h.cfg.MaxStreams},
 		})
 		return
 	}
