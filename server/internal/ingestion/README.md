@@ -4,8 +4,7 @@ The Collector accepts log and span batches from the SDKs (native protocol v1) an
 from OTLP/HTTP exporters, validates and normalizes them, applies sampling, rate
 limits, quota and backpressure, assigns snowflake record ids and appends the
 records to the `DurableBuffer` (Redis Streams) before answering `202`. Everything
-downstream may therefore replay safely (`docs/architecture.md` §3,
-`docs/decisions.md` D-05/D-11/D-13/D-14).
+downstream may therefore replay safely (`docs/architecture.md` §3).
 
 ## Layout
 

@@ -1,7 +1,7 @@
 # Access context
 
 Applications, API keys and per-application sampling rules — the "who may write
-logs" part of goLogs (docs/domain-model.md §2, docs/architecture.md §8).
+logs" part of goLogs (docs/architecture.md §8).
 
 ## Layout
 

@@ -12,7 +12,7 @@
 # This file is a DEVELOPMENT configuration: it points at the docker-compose
 # infrastructure of deploy/docker-compose.yml and contains example secrets.
 
-# Roles served by this process (docs/decisions.md D-10). One of:
+# Roles served by this process (docs/operations.md §1). One of:
 # collector, chunker, indexer, compactor, retention, query, or "all".
 # A production deployment runs several processes with disjoint roles.
 roles: all
@@ -68,7 +68,7 @@ mysql:
 
 redis:
   # One address = standalone, master_name = sentinel, several = cluster
-  # (docs/decisions.md D-13/D-14). Redis must run with AOF enabled
+  # (docs/operations.md §3). Redis must run with AOF enabled
   # (appendfsync everysec) and maxmemory-policy noeviction in production.
   addrs: ["127.0.0.1:16379"]
   username: ""
@@ -107,10 +107,10 @@ s3:
   # Idle connection pool per S3 host. 0 means "unset": the server computes
   # max(64, query.global_concurrency) so the process-wide cold-read gate fits in
   # the pool (a smaller pool makes every range GET pay a reconnect/TLS
-  # handshake, docs/perf-design.md §3 Q2).
+  # handshake).
   max_idle_conns_per_host: 0
   # Multipart layout of an upload whose size is known (compaction / chunk
-  # segments, docs/perf-design.md §4 C1 item 5): parts of upload_part_size are
+  # segments): parts of upload_part_size are
   # uploaded upload_concurrency at a time. An object of at most one part keeps
   # the single PUT, so small objects are unaffected. 0 leaves the minio-go
   # default (16MiB / 4). An explicit part size must be in [5MiB,5GiB].
@@ -136,7 +136,7 @@ buffer:
   # ever drops an entry a group has not acknowledged, an ERROR is logged and
   # golog_buffer_hard_trim_unacked_dropped_total is incremented.
   max_len_approx: 0
-  # R1 payload compression of stream entries (docs/perf-design.md §5). The
+  # R1 payload compression of stream entries (docs/architecture.md §3.1). The
   # default is none: raw NDJSON, the pre-R1 format. Enable zstd only after
   # validating the ratio with golog_buffer_payload_bytes_total{stage=raw|stored}
   # and the CPU cost on real logs (synthetic text compresses far better).
@@ -148,7 +148,7 @@ buffer:
   # compress_min_bytes: 4096
   # zstd level 1..9, mapped to the klauspost speed tiers (1 = fastest, default).
   # zstd_level: 1
-  # R2 hot-stream split (docs/perf-design.md §5, docs/operations.md "hot_split"):
+  # R2 hot-stream split (docs/architecture.md §3.1, docs/operations.md §5.1 R7):
   # the collector writes the hot subset of every entry (logs at or above the
   # service's hot_min_level and every span) to a second stream "hot:{p}" in the
   # same MULTI/EXEC, and the indexer group reads only that stream instead of the
@@ -163,14 +163,14 @@ buffer:
   # only holds the few percent of records the indexer indexes.
   # hot_max_len_approx: 0
 
-# Time zone of the day tables and hour segment buckets (docs/decisions.md D-07).
+# Time zone of the day tables and hour segment buckets (docs/storage.md §3.2).
 # Immutable after the first start (recorded in sys_meta).
 bucket_tz: "Asia/Shanghai"
 
 retention:
   # Hot (relational day tables) retention in days.
   hot_days: 15
-  # Cold (S3 segments) retention in days (docs/decisions.md D-15).
+  # Cold (S3 segments) retention in days (docs/storage.md §1).
   cold_days: 180
   # Lowest level written to the hot tables; the rest is cold-only.
   hot_min_level: WARN
@@ -201,7 +201,7 @@ ingest:
     max_instance_name_bytes: 128
     max_resource_field_bytes: 255
     # Event times outside [recv - ts_past_skew, recv + ts_future_skew] are
-    # corrected to the receive time and flagged ts_skewed (docs/decisions.md D-07).
+    # corrected to the receive time and flagged ts_skewed (docs/storage.md §3.2).
     ts_future_skew: 5m
     ts_past_skew: 24h
   # Hot services whose records are spread over all partitions by hashing
@@ -220,7 +220,7 @@ ingest:
   max_inflight_bytes: "256MiB"   # 负数（如 -1）= 关闭限流；0 = 默认 256MiB
   # Target NDJSON payload size of one buffer entry (must be <= 4 MiB).
   entry_target_bytes: "3MiB"
-  # R2 micro-batching (docs/perf-design.md §5 R2 item 2): merge concurrent appends
+  # R2 micro-batching (docs/operations.md §2): merge concurrent appends
   # of the same (partition, kind, service) into one buffer entry within this
   # window, which lowers the XADD/XREADGROUP/XACK command count. Every request
   # still waits for the merged append (202 = durably buffered), so the window is
@@ -317,7 +317,7 @@ compactor:
   gc_interval: 6h
   lease_ttl: 30s
   temp_dir: ""
-  # C1 merge pipeline (docs/perf-design.md §4):
+  # C1 merge pipeline (docs/storage.md §5):
   #   workers               merges of different groups/splits run concurrently
   #   read_ahead            source segments opened ahead of the builder
   #   read_concurrency      block batches of one source fetched/decoded in parallel
@@ -330,7 +330,7 @@ compactor:
   read_concurrency: 4
   whole_read_max_bytes: "16MiB"
   max_inflight_raw_bytes: "256MiB"
-  # C2 tiered (open-hour) compaction (docs/perf-design.md §4):
+  # C2 tiered (open-hour) compaction (docs/storage.md §5):
   #   early_merge         while a receive hour is still open, merge a group with
   #                       at least early_min_segments level-0 segments into one
   #                       level-1 segment, so the most frequently queried hour
@@ -365,7 +365,7 @@ query:
   max_streams: 256
   # Bounded concurrency and footer cache of the cold-path readers.
   concurrency: 32
-  # Q1 cold block-read pipeline (docs/perf-design.md §3 Q1):
+  # Q1 cold block-read pipeline (docs/storage.md §5):
   # initial_window is the slow-start window (in-flight block GET units) a query
   # starts with; it grows by one per completed fetch up to concurrency. It
   # replaces the single-block probe of the old batch scan. Must be >= 1 and
@@ -385,7 +385,7 @@ query:
   # hedged; every attempt still takes a per-query and a global slot, so hedging
   # can never exceed the configured capacity. 0 disables it.
   hedge_after: 0s
-  # Process-wide cold-read gate (docs/perf-design.md §3 Q2): ONE gate shared by
+  # Process-wide cold-read gate (docs/architecture.md §9): ONE gate shared by
   # the log and the span cold reader, so K concurrent queries no longer put
   # K x concurrency range GETs in flight. Default 4 x concurrency (128);
   # global_concurrency: 0 disables the gate and keeps only the per-query bound.
@@ -400,7 +400,7 @@ query:
   queue_timeout: 5s
   footer_cache_size: 2048
   # Footer 缓存的估算堆内存上限（满载 Bloom 的单个 footer 可达 2-3MiB，仅按条数无法界定内存）。
-  # F2（docs/perf-design.md §2）：该上限现在只界定**摘要层**（meta、块表、段级 trace bloom），
+  # F2 分层页脚缓存（docs/glseg.md）：该上限现在只界定**摘要层**（meta、块表、段级 trace bloom），
   # 同样内存可缓存的分段数约为整 footer 缓存的 5~10 倍；两层都用抗扫描的 SLRU
   # （probation 20% / protected 80%），一次 2.4k 分段的 trace 详情扫描不会冲刷热集合。
   footer_cache_bytes: "256MiB"

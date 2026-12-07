@@ -51,7 +51,7 @@ test-all: vet-all test
 	done
 # Pipeline entry point for the lightweight, toolchain-free jobs.
 # web/java/python need Node 24, JDK 17 (Maven) and Python 3 respectively and are
-# deliberately NOT part of `ci`; run them as separate pipeline jobs (docs/ci.md):
+# deliberately NOT part of `ci`; run them as separate pipeline jobs (.github/workflows/ci.yml):
 #   make web java python e2e
 ci: build vet-all depcheck test
 

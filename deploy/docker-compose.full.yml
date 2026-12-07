@@ -35,7 +35,7 @@ services:
   redis:
     image: redis:7
     # Redis is the durable buffer: AOF is mandatory in production
-    # (docs/architecture.md §3.1, docs/decisions.md D-13).
+    # (docs/architecture.md §3.1, docs/operations.md §3).
     command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory-policy", "noeviction"]
     ports: ["127.0.0.1:16379:6379"]
     volumes:
