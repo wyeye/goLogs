@@ -115,8 +115,15 @@ func TestOpenValidation(t *testing.T) {
 	_, err := Open(ctx, Config{Dialect: "mysql"})
 	require.ErrorContains(t, err, "empty DSN")
 
-	_, err = Open(ctx, Config{DSN: "user:pass@tcp(127.0.0.1:1)/db", Dialect: "postgres"})
+	_, err = Open(ctx, Config{DSN: "user:pass@tcp(127.0.0.1:1)/db", Dialect: "oracle"})
 	require.ErrorContains(t, err, "unknown dialect")
+
+	// The postgres path only accepts a libpq DSN, and a schema must be a
+	// portable identifier.
+	_, err = Open(ctx, Config{DSN: "user:pass@tcp(127.0.0.1:1)/db", Dialect: "postgres"})
+	require.ErrorContains(t, err, "parse DSN")
+	_, err = Open(ctx, Config{DSN: "postgres://u:p@127.0.0.1:1/db", Dialect: "postgres", Schema: "Bad Schema"})
+	require.ErrorContains(t, err, "invalid schema")
 
 	_, err = Open(ctx, Config{DSN: "user:pass@tcp(127.0.0.1:1)/db", MaxOpenConns: -2})
 	require.ErrorContains(t, err, "negative pool size")
@@ -227,4 +234,40 @@ func charsetsOf(t *testing.T, cfg interface{ FormatDSN() string }) []string {
 		rest = rest[:j]
 	}
 	return strings.Split(rest, ",")
+}
+
+func TestBuildPostgresDSN(t *testing.T) {
+	t.Parallel()
+
+	t.Run("URLForm", func(t *testing.T) {
+		cfg, err := buildPostgresDSN("postgres://golog:secret@127.0.0.1:15432/golog?sslmode=disable")
+		require.NoError(t, err)
+		require.Equal(t, "golog", cfg.Database)
+		require.Equal(t, "golog", cfg.User)
+		require.Equal(t, "secret", cfg.Password)
+		require.Equal(t, "127.0.0.1", cfg.Host)
+		require.Equal(t, uint16(15432), cfg.Port)
+		require.Equal(t, 5*time.Second, cfg.ConnectTimeout, "the 5s connect timeout default applies")
+		require.Empty(t, cfg.RuntimeParams["search_path"], "the DSN does not pin a search_path")
+	})
+
+	t.Run("KeywordValueForm", func(t *testing.T) {
+		cfg, err := buildPostgresDSN("host=127.0.0.1 port=15432 user=golog password=secret dbname=golog connect_timeout=2 sslmode=disable")
+		require.NoError(t, err)
+		require.Equal(t, "golog", cfg.Database)
+		require.Equal(t, 2*time.Second, cfg.ConnectTimeout, "an explicit connect_timeout wins")
+	})
+
+	t.Run("HonoursExplicitSearchPath", func(t *testing.T) {
+		cfg, err := buildPostgresDSN("postgres://golog:secret@127.0.0.1:15432/golog?search_path=golog_shard")
+		require.NoError(t, err)
+		require.Equal(t, "golog_shard", cfg.RuntimeParams["search_path"])
+	})
+
+	t.Run("Errors", func(t *testing.T) {
+		_, err := buildPostgresDSN("")
+		require.ErrorContains(t, err, "empty DSN")
+		_, err = buildPostgresDSN("user:pass@tcp(127.0.0.1:3306)/golog")
+		require.ErrorContains(t, err, "parse DSN")
+	})
 }

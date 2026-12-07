@@ -1,0 +1,27 @@
+-- 热 span 日表模板（PostgreSQL）。${YYYYMMDD} 为接收时间按 bucket_tz 的日期，由 golog-ddl 渲染。
+-- 存被采样或状态为 ERROR 的 span；全量 span 在 S3。
+-- 与 MySQL 版的差异：TINYINT → SMALLINT；CHAR(n) → VARCHAR(n)（避免 CHAR 空格补齐）；
+-- 键列/索引列用 COLLATE "C"（等价 utf8mb4_bin：字节序、大小写敏感）；
+-- 索引独立建，且名字带日表后缀——PostgreSQL 的索引名是 schema 级全局唯一的。
+CREATE TABLE IF NOT EXISTS span_hot_${YYYYMMDD} (
+  trace_id        VARCHAR(32) COLLATE "C" NOT NULL,
+  span_id         VARCHAR(16) COLLATE "C" NOT NULL,
+  parent_span_id  VARCHAR(16) COLLATE "C" NOT NULL DEFAULT '',
+  is_root         SMALLINT      NOT NULL DEFAULT 0,          -- parent_span_id = '' 时为 1
+  service         VARCHAR(128) COLLATE "C" NOT NULL,
+  instance        VARCHAR(128)  NOT NULL DEFAULT '',
+  name            VARCHAR(255)  NOT NULL,
+  kind            SMALLINT      NOT NULL DEFAULT 0,          -- 0 INTERNAL,1 SERVER,2 CLIENT,3 PRODUCER,4 CONSUMER
+  start_us        BIGINT        NOT NULL,
+  duration_us     BIGINT        NOT NULL,
+  status          SMALLINT      NOT NULL DEFAULT 0,          -- 0 UNSET,1 OK,2 ERROR
+  status_message  VARCHAR(512)  NOT NULL DEFAULT '',
+  attrs           TEXT          NULL,                        -- JSON 字符串，≤16KiB
+  recv_us         BIGINT        NOT NULL,
+  flags           SMALLINT      NOT NULL DEFAULT 0,
+  PRIMARY KEY (trace_id, span_id)
+);
+CREATE INDEX IF NOT EXISTS idx_span_hot_${YYYYMMDD}_start ON span_hot_${YYYYMMDD} (start_us);
+CREATE INDEX IF NOT EXISTS idx_span_hot_${YYYYMMDD}_svc_start ON span_hot_${YYYYMMDD} (service, start_us);
+CREATE INDEX IF NOT EXISTS idx_span_hot_${YYYYMMDD}_root_start ON span_hot_${YYYYMMDD} (is_root, start_us);
+CREATE INDEX IF NOT EXISTS idx_span_hot_${YYYYMMDD}_status_start ON span_hot_${YYYYMMDD} (status, start_us);

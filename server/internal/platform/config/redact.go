@@ -15,6 +15,7 @@ const RedactedString = "***redacted***"
 func (c Config) Redacted() Config {
 	out := c
 	out.MySQL.DSN = maskDSN(c.MySQL.DSN)
+	out.Database.DSN = maskDSN(c.Database.DSN)
 	out.Redis.Password = mask(c.Redis.Password)
 	out.S3.AccessKey = mask(c.S3.AccessKey)
 	out.S3.SecretKey = mask(c.S3.SecretKey)
@@ -55,9 +56,10 @@ func mask(s string) string {
 	return RedactedString
 }
 
-// maskDSN hides the password of a go-sql-driver DSN and every credential-like
-// query parameter while keeping host, user and schema readable, e.g.
-// "golog:***redacted***@tcp(127.0.0.1:3306)/golog?parseTime=false&password=***redacted***".
+// maskDSN hides the password of a database DSN and every credential-like query
+// parameter while keeping host, user and schema readable, e.g.
+// "golog:***redacted***@tcp(127.0.0.1:3306)/golog?parseTime=false&password=***redacted***"
+// or "postgres://golog:***redacted***@127.0.0.1:5432/golog?sslmode=disable".
 //
 // Credentials can sit in both places independently: "user@tcp(h)/db?password=x"
 // has no user password but a password parameter, and "user:pass@tcp(h)/db" has
@@ -66,33 +68,76 @@ func maskDSN(dsn string) string {
 	if dsn == "" {
 		return ""
 	}
-	// user:password@protocol(address)/dbname?params
+	// user:password@protocol(address)/dbname?params (or scheme://user:password@host/db)
 	base, query, hasQuery := strings.Cut(dsn, "?")
-	out := base
-	if hasQuery {
-		params := strings.Split(query, "&")
-		for i, kv := range params {
-			k, _, ok := strings.Cut(kv, "=")
-			if !ok {
-				continue
-			}
-			if isSecretDSNParam(k) {
-				params[i] = k + "=" + RedactedString
-			}
+	out := maskKeywordParams(maskUserinfo(base))
+	if !hasQuery {
+		return out
+	}
+	params := strings.Split(query, "&")
+	for i, kv := range params {
+		k, _, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
 		}
-		out = base + "?" + strings.Join(params, "&")
+		if isSecretDSNParam(k) {
+			params[i] = k + "=" + RedactedString
+		}
+	}
+	return out + "?" + strings.Join(params, "&")
+}
+
+// maskUserinfo replaces the password of the userinfo part of base (the part
+// before the query string) with RedactedString. Both DSN spellings are handled:
+// the URL form "postgres://user:pass@host/db" and the go-sql-driver form
+// "user:pass@tcp(host)/db".
+func maskUserinfo(base string) string {
+	if i := strings.Index(base, "://"); i >= 0 {
+		rest := base[i+3:]
+		at := strings.LastIndexByte(rest, '@')
+		if at <= 0 {
+			return base
+		}
+		userinfo := rest[:at]
+		colon := strings.IndexByte(userinfo, ':')
+		if colon < 0 {
+			return base
+		}
+		return base[:i+3] + userinfo[:colon] + ":" + RedactedString + rest[at:]
 	}
 	at := strings.LastIndexByte(base, '@')
 	if at <= 0 {
-		// No user:password@ section at all; the (already masked) parameters and
-		// the readable host/schema are all there is.
-		return out
+		// No user:password@ section at all; the host and schema are all there is.
+		return base
 	}
 	user, _, hasPass := strings.Cut(base[:at], ":")
 	if !hasPass {
-		return out
+		return base
 	}
-	return user + ":" + RedactedString + out[at:]
+	return user + ":" + RedactedString + base[at:]
+}
+
+// maskKeywordParams masks the credential-like settings of a libpq keyword/value
+// DSN ("host=... user=... password=secret dbname=..."). A DSN without such a
+// setting is returned unchanged.
+func maskKeywordParams(base string) string {
+	if !strings.Contains(base, "=") || strings.Contains(base, "://") {
+		return base
+	}
+	fields := strings.Fields(base)
+	changed := false
+	for i, f := range fields {
+		k, _, ok := strings.Cut(f, "=")
+		if !ok || !isSecretDSNParam(k) {
+			continue
+		}
+		fields[i] = k + "=" + RedactedString
+		changed = true
+	}
+	if !changed {
+		return base
+	}
+	return strings.Join(fields, " ")
 }
 
 // isSecretDSNParam reports whether a DSN query parameter carries a credential.

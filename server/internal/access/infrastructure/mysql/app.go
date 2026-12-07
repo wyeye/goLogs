@@ -224,16 +224,8 @@ func (s *Store) List(ctx context.Context, opts domain.ListOptions) ([]domain.App
 		offset = 0
 	}
 	query := s.selectSQL(appTable, appColumns) + " ORDER BY " + s.db.Dialect.QuoteIdent("id")
-	args := []any{}
-	switch {
-	case limit > 0:
-		query += " LIMIT ? OFFSET ?"
-		args = append(args, limit, offset)
-	case offset > 0:
-		// MySQL only accepts OFFSET together with LIMIT.
-		query += " LIMIT 18446744073709551615 OFFSET ?"
-		args = append(args, offset)
-	}
+	clause, args := s.db.Dialect.LimitOffsetSQL(int64(limit), int64(offset))
+	query += clause
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("access/mysql: list applications: %w", err)

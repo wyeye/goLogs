@@ -4,67 +4,26 @@ package mysql
 
 import (
 	"context"
-	"database/sql"
-	"os"
 	"strconv"
 	"testing"
 	"time"
 
-	"github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/require"
 
 	catapp "github.com/wyeye/goLogs/server/internal/catalog/application"
 	catalog "github.com/wyeye/goLogs/server/internal/catalog/domain"
 	"github.com/wyeye/goLogs/server/internal/platform/sqldb"
+	"github.com/wyeye/goLogs/server/internal/platform/sqldbtest"
 	"github.com/wyeye/goLogs/server/pkg/kernel"
 )
 
-// testDBName is this worker's isolated database (COMMON.md §3). The task owns
-// three test databases so the parallel test binaries of this worker do not drop
-// each other's schema.
-const testDBName = "golog_test_t8b_catalog"
-
-// newTestDB creates golog_test_t8b_catalog from scratch, applies the static DDL
-// and drops the database when the test ends.
+// newTestDB creates the isolated golog_test_t8b_catalog database from scratch,
+// applies the static DDL and drops the database when the test ends. The dialect
+// comes from GOLOG_TEST_DB_DRIVER (see internal/platform/sqldbtest), so the very
+// same tests run on MySQL and on PostgreSQL.
 func newTestDB(t *testing.T) *sqldb.DB {
 	t.Helper()
-	root := os.Getenv("GOLOG_TEST_MYSQL_ROOT_DSN")
-	if root == "" {
-		t.Skip("GOLOG_TEST_MYSQL_ROOT_DSN not set; skipping MySQL integration test")
-	}
-	adminCfg, err := mysql.ParseDSN(root)
-	require.NoError(t, err)
-	adminCfg.DBName = ""
-	adminCfg.MultiStatements = true
-	admin, err := sql.Open("mysql", adminCfg.FormatDSN())
-	require.NoError(t, err)
-	defer func() { _ = admin.Close() }()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	_, err = admin.ExecContext(ctx, "DROP DATABASE IF EXISTS "+testDBName)
-	require.NoError(t, err)
-	_, err = admin.ExecContext(ctx, "CREATE DATABASE "+testDBName+" CHARACTER SET utf8mb4 COLLATE utf8mb4_bin")
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		cctx, ccancel := context.WithTimeout(context.Background(), 60*time.Second)
-		defer ccancel()
-		admin2, aerr := sql.Open("mysql", adminCfg.FormatDSN())
-		if aerr != nil {
-			return
-		}
-		defer func() { _ = admin2.Close() }()
-		_, _ = admin2.ExecContext(cctx, "DROP DATABASE IF EXISTS "+testDBName)
-	})
-
-	userCfg, err := mysql.ParseDSN(root)
-	require.NoError(t, err)
-	userCfg.DBName = testDBName
-	db, err := sqldb.Open(ctx, sqldb.Config{DSN: userCfg.FormatDSN(), Dialect: "mysql", MaxOpenConns: 8, MaxIdleConns: 4})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	require.NoError(t, sqldb.ApplyStaticDDL(ctx, db))
-	return db
+	return sqldbtest.New(t, "t8b_catalog").DB
 }
 
 func newRepos(t *testing.T, db *sqldb.DB) (*ServiceRepository, *UsageRepository) {

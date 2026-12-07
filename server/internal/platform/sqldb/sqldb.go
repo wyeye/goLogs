@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"time"
 
-	// Register the "mysql" driver used by Open.
+	// Register the "mysql" driver sql.Open uses (the package init does it);
+	// the postgres path builds a connector (postgres.go) and needs no
+	// registration.
 	_ "github.com/go-sql-driver/mysql"
 )
 
@@ -22,12 +24,19 @@ const (
 
 // Config configures Open.
 type Config struct {
-	// DSN is a go-sql-driver/mysql DSN. Parameters Open manages (charset,
-	// timeouts, parseTime, interpolateParams, multiStatements) are merged with
-	// defaults; see Open.
+	// DSN is a go-sql-driver/mysql DSN for the MySQL/GoldenDB dialects and a
+	// libpq/pgx DSN ("postgres://user:pass@host:port/db?sslmode=disable" or the
+	// keyword/value form) for the postgres dialect. MySQL parameters Open
+	// manages (charset, timeouts, parseTime, interpolateParams, multiStatements)
+	// are merged with defaults; see Open.
 	DSN string
-	// Dialect is "mysql" (default) or "goldendb".
+	// Dialect is "mysql" (default), "goldendb" or "postgres" ("postgresql" and
+	// "pg" are accepted aliases).
 	Dialect string
+	// Schema is the PostgreSQL schema searched first (default "public"). It is
+	// applied as the session search_path and is what Schema() reports; the
+	// MySQL/GoldenDB dialects take their schema from the DSN and ignore it.
+	Schema string
 	// MaxOpenConns is the connection pool size (default 32).
 	MaxOpenConns int
 	// MaxIdleConns is the idle connection pool size (default 16).
@@ -66,17 +75,19 @@ type DB struct {
 	// Dialect is the SQL dialect of the connection.
 	Dialect Dialect
 
-	// schema is the database name from the DSN.
+	// schema is the MySQL database name from the DSN or the PostgreSQL schema
+	// (search_path) of the connection.
 	schema string
 	// onStatement is a test hook invoked before every generated statement
 	// (BatchInsert); nil in production.
 	onStatement func(query string, args int)
 }
 
-// Open validates cfg, merges the mandatory DSN parameters
-// (charset=utf8mb4, parseTime=false, interpolateParams=false,
-// multiStatements=false unless set explicitly, and 5s/30s/30s connect, read
-// and write timeouts when absent), opens the pool and pings the server.
+// Open validates cfg, merges the mandatory DSN parameters (charset=utf8mb4,
+// parseTime=false, interpolateParams=false, multiStatements=false unless set
+// explicitly, and 5s/30s/30s connect, read and write timeouts when absent for
+// MySQL/GoldenDB; a 5s connect timeout when absent for PostgreSQL), opens the
+// pool and pings the server.
 func Open(ctx context.Context, cfg Config) (*DB, error) {
 	if ctx == nil {
 		return nil, errors.New("sqldb: nil context")
@@ -89,20 +100,32 @@ func Open(ctx context.Context, cfg Config) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	mcfg, dsn, err := buildDSN(cfg.DSN)
-	if err != nil {
-		return nil, err
-	}
-	pool, err := sql.Open("mysql", dsn)
-	if err != nil {
-		return nil, fmt.Errorf("sqldb: open: %w", err)
+	var (
+		pool   *sql.DB
+		schema string
+	)
+	if IsPostgres(dialect) {
+		pool, schema, err = openPostgres(cfg)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		mcfg, dsn, dsnErr := buildDSN(cfg.DSN)
+		if dsnErr != nil {
+			return nil, dsnErr
+		}
+		schema = mcfg.DBName
+		pool, err = sql.Open("mysql", dsn)
+		if err != nil {
+			return nil, fmt.Errorf("sqldb: open: %w", err)
+		}
 	}
 	pool.SetMaxOpenConns(cfg.MaxOpenConns)
 	pool.SetMaxIdleConns(cfg.MaxIdleConns)
 	pool.SetConnMaxLifetime(cfg.ConnMaxLifetime)
 	pool.SetConnMaxIdleTime(cfg.ConnMaxIdleTime)
 
-	db := &DB{DB: pool, Dialect: dialect, schema: mcfg.DBName}
+	db := &DB{DB: pool, Dialect: dialect, schema: schema}
 	if err := pool.PingContext(ctx); err != nil {
 		_ = pool.Close()
 		return nil, fmt.Errorf("sqldb: ping: %w", err)
@@ -121,7 +144,9 @@ func (db *DB) check() error {
 	return nil
 }
 
-// Schema returns the database name from the DSN ("" when the DSN has none).
+// Schema returns the MySQL database name from the DSN ("" when the DSN has
+// none) or the PostgreSQL schema the session search_path points at (default
+// "public").
 func (db *DB) Schema() string { return db.schema }
 
 // CheckTables reports which of tables do not exist, using

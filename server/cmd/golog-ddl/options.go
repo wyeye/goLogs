@@ -36,7 +36,7 @@ type commonOptions struct {
 
 // register adds the shared flags to fs.
 func (o *commonOptions) register(fs *flag.FlagSet) {
-	fs.StringVar(&o.dialect, "dialect", migrations.DirMySQL, "SQL dialect: mysql or goldendb")
+	fs.StringVar(&o.dialect, "dialect", migrations.DirMySQL, "SQL dialect: mysql, goldendb or postgres")
 	fs.StringVar(&o.tz, "tz", defaultTZ, "bucket time zone used for the day-table date (IANA name, e.g. Asia/Shanghai)")
 	fs.StringVar(&o.kinds, "kinds", "log,span", "comma-separated day-table kinds: log,span")
 }

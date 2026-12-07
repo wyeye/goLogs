@@ -38,16 +38,17 @@ internal/platform/sqldb/
   dialect.go      # 接口：Quote、BatchInsert 切分、InsertIgnore、Upsert、LimitOffset、MaxStatementBytes、TableName
   mysql.go
   goldendb.go
-migrations/{mysql,goldendb}/   # 实际 DDL（由 docs/ddl 定稿后落地）
+migrations/{mysql,goldendb,postgres}/   # 实际 DDL（由 docs/ddl 定稿后落地）
 ```
 
 - Repository 只依赖 `Dialect`，不写方言 SQL。
 - **契约测试**：同一套仓储测试跑 MySQL（docker）与 GoldenDB 测试库（环境变量 `GOLOG_TEST_GOLDENDB_DSN` 开启）。
 - GoldenDB 的分片键、分布式表类型、全局表/广播表等语法待 M0 spike 在测试库验证后补入 `docs/ddl/goldendb/`，**当前不臆测语法**。
+- PostgreSQL 是可移植替代目标：`docs/ddl/postgres/` 是 mysql/ 的逐列翻译（`TINYINT`→`SMALLINT`、`CHAR(n)`→`VARCHAR(n)`、键列/索引列 `COLLATE "C"` 以等价 `utf8mb4_bin`、索引名带表名前缀），见 [ddl/postgres/README.md](ddl/postgres/README.md)。
 
 ## 3. 表结构
 
-完整 DDL 草案见 `docs/ddl/mysql/`（MySQL 语法，GoldenDB 差异见 `docs/ddl/goldendb/README.md`）。
+完整 DDL 草案见 `docs/ddl/mysql/`（MySQL 语法，GoldenDB 差异见 `docs/ddl/goldendb/README.md`，PostgreSQL 见 `docs/ddl/postgres/README.md`）。
 
 ### 3.1 元数据与控制表（普通表，建议单表/单分片）
 

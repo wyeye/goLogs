@@ -14,8 +14,17 @@ import (
 	"github.com/wyeye/goLogs/server/pkg/kernel"
 )
 
-// serviceChunk bounds the number of ids per "IN (...)" statement.
-const serviceChunk = 500
+const (
+	// serviceTable is the service catalog table.
+	serviceTable = "service"
+	// instanceTable is the service instance table.
+	instanceTable = "service_instance"
+	// serviceChunk bounds the number of ids per "IN (...)" statement.
+	serviceChunk = 500
+)
+
+// serviceInsertColumns is the column order of the service INSERT.
+var serviceInsertColumns = []string{"id", "app_id", "name", "first_seen_us", "last_seen_us"}
 
 // ServiceRepository is the sqldb implementation of
 // catalog/domain.ServiceRepository.
@@ -79,8 +88,7 @@ func (r *ServiceRepository) UpsertService(ctx context.Context, appID int64, name
 	}
 
 	newID := int64(r.ids.Next(time.UnixMicro(seenUS)))
-	if _, err := r.db.ExecContext(ctx,
-		"INSERT IGNORE INTO service (id, app_id, name, first_seen_us, last_seen_us) VALUES (?,?,?,?,?)",
+	if _, err := r.db.ExecContext(ctx, r.db.Dialect.InsertIgnoreSQL(serviceTable, serviceInsertColumns, 1),
 		newID, appID, name, seenUS, seenUS); err != nil {
 		return 0, fmt.Errorf("catalog: insert service %q (app %d): %w", name, appID, err)
 	}
@@ -156,10 +164,13 @@ const upsertInstanceSQL = "UPDATE service_instance SET " +
 	"last_seen_us = CASE WHEN last_seen_us < ? THEN ? ELSE last_seen_us END " +
 	"WHERE service_id = ? AND instance = ?"
 
-// insertInstanceSQL inserts a new instance; a duplicate key (another node won the
-// race) is ignored.
-const insertInstanceSQL = "INSERT IGNORE INTO service_instance " +
-	"(service_id, instance, version, env, host, lang, sdk, first_seen_us, last_seen_us) VALUES (?,?,?,?,?,?,?,?,?)"
+// instanceInsertColumns is the column order of the instance INSERT. The
+// statement itself is dialect specific (Dialect.InsertIgnoreSQL), because
+// MySQL spells "INSERT IGNORE" where PostgreSQL needs "ON CONFLICT DO NOTHING".
+var instanceInsertColumns = []string{
+	"service_id", "instance", "version", "env", "host", "lang", "sdk",
+	"first_seen_us", "last_seen_us",
+}
 
 // countInstancesSQL counts the instances of a service (cap enforcement).
 const countInstancesSQL = "SELECT COUNT(*) FROM service_instance WHERE service_id = ?"
@@ -238,7 +249,9 @@ func (r *ServiceRepository) UpsertInstance(ctx context.Context, inst catalog.Ins
 		// The extra instance is ignored, but the service was still seen.
 		return false, r.touchService(ctx, inst.ServiceID, inst.LastSeenUS)
 	}
-	res, err = r.db.ExecContext(ctx, insertInstanceSQL,
+	// A duplicate key (another node won the race) is ignored.
+	res, err = r.db.ExecContext(ctx,
+		r.db.Dialect.InsertIgnoreSQL(instanceTable, instanceInsertColumns, 1),
 		inst.ServiceID, inst.Instance, inst.Version, inst.Env, inst.Host, inst.Lang, inst.SDK,
 		inst.FirstSeenUS, inst.LastSeenUS)
 	if err != nil {

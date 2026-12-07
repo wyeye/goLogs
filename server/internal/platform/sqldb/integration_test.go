@@ -12,69 +12,49 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/require"
 
+	"github.com/wyeye/goLogs/server/internal/platform/dbtest"
 	"github.com/wyeye/goLogs/server/migrations"
 )
 
-// testDBName is this worker's isolated database (COMMON.md §3).
-const testDBName = "golog_test_t1"
-
-// mysqlEnv is one isolated MySQL test database plus a sqldb pool on it.
-type mysqlEnv struct {
-	db  *DB
-	dsn string
+// testEnv is one isolated test database plus a sqldb pool on it, running on the
+// dialect selected by GOLOG_TEST_DB_DRIVER (see internal/platform/dbtest):
+// MySQL 8.0 by default, PostgreSQL when the variable says "postgres".
+type testEnv struct {
+	db     *DB
+	dsn    string
+	driver string
 }
 
-// newMySQLEnv creates golog_test_t1 from scratch and drops it when the test
-// ends. It skips when GOLOG_TEST_MYSQL_ROOT_DSN is not set, so "go test ./..."
-// works without infrastructure.
-func newMySQLEnv(t *testing.T) *mysqlEnv {
+// newTestEnv creates the isolated golog_test_t1 database from scratch and drops
+// it when the test ends. It skips when the root DSN of the selected dialect is
+// not set, so "go test ./..." works without infrastructure.
+func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
-	root := os.Getenv("GOLOG_TEST_MYSQL_ROOT_DSN")
-	if root == "" {
-		t.Skip("GOLOG_TEST_MYSQL_ROOT_DSN not set; skipping MySQL integration test")
-	}
-	adminCfg, err := mysql.ParseDSN(root)
-	require.NoError(t, err)
-	adminCfg.DBName = ""
-	adminCfg.MultiStatements = true
-	admin, err := sql.Open("mysql", adminCfg.FormatDSN())
-	require.NoError(t, err)
-	defer func() { _ = admin.Close() }()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	_, err = admin.ExecContext(ctx, "DROP DATABASE IF EXISTS "+testDBName)
-	require.NoError(t, err)
-	_, err = admin.ExecContext(ctx, "CREATE DATABASE "+testDBName+" CHARACTER SET utf8mb4 COLLATE utf8mb4_bin")
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		cctx, ccancel := context.WithTimeout(context.Background(), 60*time.Second)
-		defer ccancel()
-		admin2, aerr := sql.Open("mysql", adminCfg.FormatDSN())
-		if aerr == nil {
-			defer func() { _ = admin2.Close() }()
-			_, _ = admin2.ExecContext(cctx, "DROP DATABASE IF EXISTS "+testDBName)
-		}
+	database := dbtest.New(t, "t1")
+	db, err := Open(context.Background(), Config{
+		DSN: database.DSN, Dialect: database.Driver, MaxOpenConns: 8, MaxIdleConns: 4,
 	})
-
-	userCfg, err := mysql.ParseDSN(root)
-	require.NoError(t, err)
-	userCfg.DBName = testDBName
-	dsn := userCfg.FormatDSN()
-	db, err := Open(context.Background(), Config{DSN: dsn, Dialect: "mysql", MaxOpenConns: 8, MaxIdleConns: 4})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
-	require.Equal(t, testDBName, db.Schema())
-	return &mysqlEnv{db: db, dsn: dsn}
+	require.Equal(t, database.Schema, db.Schema())
+	return &testEnv{db: db, dsn: database.DSN, driver: database.Driver}
 }
 
-// TestIntegrationMySQL exercises the whole relational foundation against a real
-// MySQL 8.0 instance.
-func TestIntegrationMySQL(t *testing.T) {
-	env := newMySQLEnv(t)
+// dropIndexSQL renders the DDL that drops idx from table (the two dialects spell
+// it differently).
+func dropIndexSQL(d Dialect, table, idx string) string {
+	if IsPostgres(d) {
+		return "DROP INDEX " + d.QuoteIdent(idx)
+	}
+	return "ALTER TABLE " + d.QuoteIdent(table) + " DROP INDEX " + d.QuoteIdent(idx)
+}
+
+// TestIntegration exercises the whole relational foundation against a real
+// MySQL 8.0 or PostgreSQL instance.
+func TestIntegration(t *testing.T) {
+	env := newTestEnv(t)
 	ctx := context.Background()
 	shanghai, err := time.LoadLocation("Asia/Shanghai")
 	require.NoError(t, err)
@@ -86,7 +66,7 @@ func TestIntegrationMySQL(t *testing.T) {
 		require.NoError(t, ApplyStaticDDL(ctx, env.db))
 		require.NoError(t, ApplyStaticDDL(ctx, env.db))
 
-		names, err := migrations.StaticTableNames("mysql")
+		names, err := migrations.StaticTableNames(env.db.Dialect.Name())
 		require.NoError(t, err)
 		missing, err := env.db.CheckTables(ctx, names)
 		require.NoError(t, err)
@@ -98,17 +78,21 @@ func TestIntegrationMySQL(t *testing.T) {
 	})
 
 	t.Run("EnsureSecondaryIndexes", func(t *testing.T) {
+		// PostgreSQL index names are schema-global, so migrations resolves the
+		// dialect's spelling (idx_chunk_manifest_state_updated there).
+		indexes := migrations.RequiredIndexesFor(env.db.Dialect.Name())
+		require.NotEmpty(t, indexes)
+		idx := indexes[0]
+		require.Equal(t, "chunk_manifest", idx.Table)
 		count := func() int {
 			var n int
-			require.NoError(t, env.db.QueryRowContext(ctx,
-				`SELECT COUNT(DISTINCT INDEX_NAME) FROM information_schema.STATISTICS
-				 WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'chunk_manifest' AND INDEX_NAME = 'idx_state_updated'`,
-				env.db.Schema()).Scan(&n))
+			require.NoError(t, env.db.QueryRowContext(ctx, env.db.Dialect.IndexExistsSQL(),
+				idx.Table, idx.Name).Scan(&n))
 			return n
 		}
 		require.Equal(t, 1, count(), "the fresh 001_meta.sql must create the index")
 
-		_, err := env.db.ExecContext(ctx, "ALTER TABLE chunk_manifest DROP INDEX idx_state_updated")
+		_, err := env.db.ExecContext(ctx, dropIndexSQL(env.db.Dialect, idx.Table, idx.Name))
 		require.NoError(t, err)
 		require.Zero(t, count())
 
@@ -118,7 +102,7 @@ func TestIntegrationMySQL(t *testing.T) {
 		require.Equal(t, 1, count())
 
 		// ApplyStaticDDL runs the same upgrade for an existing deployment.
-		_, err = env.db.ExecContext(ctx, "ALTER TABLE chunk_manifest DROP INDEX idx_state_updated")
+		_, err = env.db.ExecContext(ctx, dropIndexSQL(env.db.Dialect, idx.Table, idx.Name))
 		require.NoError(t, err)
 		require.NoError(t, ApplyStaticDDL(ctx, env.db))
 		require.Equal(t, 1, count())
@@ -172,8 +156,14 @@ func TestIntegrationMySQL(t *testing.T) {
 		env.db.onStatement = nil
 		require.NoError(t, err)
 		require.Equal(t, int64(n), affected)
-		// 65535 placeholders / 17 columns = 3855 rows per statement.
-		require.Equal(t, 8, statements, "30000 rows must be split into 8 statements")
+		// MySQL: 65535 placeholders / 17 columns = 3855 rows per statement, i.e.
+		// 8 statements. PostgreSQL caps at 32767 placeholders (Bind counts are an
+		// Int16), so 1927 rows per statement and 16 statements.
+		wantStatements := 8
+		if IsPostgres(env.db.Dialect) {
+			wantStatements = 16
+		}
+		require.Equal(t, wantStatements, statements, "30000 rows must be split into %d statements", wantStatements)
 
 		var count int64
 		require.NoError(t, env.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+logTable).Scan(&count))
@@ -224,7 +214,12 @@ func TestIntegrationMySQL(t *testing.T) {
 
 		affected, err = env.db.BatchUpsert(ctx, "usage_hourly", cols, keys, row(20, 222))
 		require.NoError(t, err)
-		require.Equal(t, int64(2), affected, "MySQL counts an updated row as 2")
+		// MySQL counts an updated row as 2, PostgreSQL as 1 (docs: BatchUpsert).
+		wantAffected := int64(2)
+		if IsPostgres(env.db.Dialect) {
+			wantAffected = 1
+		}
+		require.Equal(t, wantAffected, affected)
 
 		var records, updated int64
 		require.NoError(t, env.db.QueryRowContext(ctx,
@@ -233,10 +228,15 @@ func TestIntegrationMySQL(t *testing.T) {
 		require.Equal(t, int64(20), records)
 		require.Equal(t, int64(222), updated)
 
-		// Upserting identical values affects nothing.
+		// Upserting identical values affects nothing on MySQL and reports the
+		// matched row on PostgreSQL (it rewrites the row unconditionally).
 		affected, err = env.db.BatchUpsert(ctx, "usage_hourly", cols, keys, row(20, 222))
 		require.NoError(t, err)
-		require.Zero(t, affected)
+		if IsPostgres(env.db.Dialect) {
+			require.Equal(t, int64(1), affected)
+		} else {
+			require.Zero(t, affected)
+		}
 
 		// A multi-row upsert goes through the same statement splitter.
 		many := make([][]any, 0, 100)
@@ -267,10 +267,14 @@ func TestIntegrationMySQL(t *testing.T) {
 
 		require.NoError(t, env.db.WithTx(ctx, func(tx *sql.Tx) error {
 			var isolation string
-			if err := tx.QueryRowContext(ctx, "SELECT @@transaction_isolation").Scan(&isolation); err != nil {
+			query := "SELECT @@transaction_isolation"
+			if IsPostgres(env.db.Dialect) {
+				query = "SELECT current_setting('transaction_isolation')"
+			}
+			if err := tx.QueryRowContext(ctx, query).Scan(&isolation); err != nil {
 				return err
 			}
-			require.Equal(t, "READ-COMMITTED", isolation)
+			require.Equal(t, "READ COMMITTED", strings.ToUpper(strings.ReplaceAll(isolation, "-", " ")))
 			return insert(tx, "t1_commit")
 		}))
 		require.True(t, exists("t1_commit"))
@@ -301,9 +305,51 @@ func TestIntegrationMySQL(t *testing.T) {
 		require.False(t, exists("t1_panic"), "a panicking transaction must be rolled back")
 	})
 
+	t.Run("SavepointKeepsTxUsable", func(t *testing.T) {
+		// PostgreSQL aborts a transaction after a failed statement; the
+		// savepoint helper must keep the outer transaction usable so an expected
+		// duplicate key can be tolerated. MySQL only rolls the statement back, so
+		// the same code path works there (and this test proves it).
+		require.NoError(t, ApplyStaticDDL(ctx, env.db))
+		require.NoError(t, env.db.WithTx(ctx, func(tx *sql.Tx) error {
+			insert := func(key string) error {
+				_, err := tx.ExecContext(ctx,
+					"INSERT INTO sys_meta (meta_key, meta_value, updated_us) VALUES (?, ?, ?)",
+					key, "v", int64(1))
+				return err
+			}
+			require.NoError(t, insert("sp_dup"))
+			err := Savepoint(ctx, tx, "sp_probe", func() error {
+				return insert("sp_dup") // duplicate key, expected
+			})
+			require.Error(t, err)
+			require.True(t, env.db.Dialect.IsDuplicateKey(err), "want a duplicate-key error, got %v", err)
+			// The outer transaction is still able to write and to see its rows.
+			require.NoError(t, insert("sp_after"))
+			var n int
+			require.NoError(t, tx.QueryRowContext(ctx,
+				"SELECT COUNT(*) FROM sys_meta WHERE meta_key IN (?, ?)", "sp_dup", "sp_after").Scan(&n))
+			require.Equal(t, 2, n)
+			return nil
+		}))
+		var n int
+		require.NoError(t, env.db.QueryRowContext(ctx,
+			"SELECT COUNT(*) FROM sys_meta WHERE meta_key IN (?, ?)", "sp_dup", "sp_after").Scan(&n))
+		require.Equal(t, 2, n)
+
+		// A savepoint with a portable name is required.
+		err := env.db.WithTx(ctx, func(tx *sql.Tx) error {
+			return Savepoint(ctx, tx, "not a name", func() error { return nil })
+		})
+		require.ErrorIs(t, err, ErrInvalidIdentifier)
+	})
+
 	t.Run("WithTxRetriesDeadlock", func(t *testing.T) {
-		_, err := env.db.ExecContext(ctx,
-			"CREATE TABLE IF NOT EXISTS lock_probe (id BIGINT NOT NULL, v BIGINT NOT NULL, PRIMARY KEY (id)) ENGINE=InnoDB")
+		ddl := "CREATE TABLE IF NOT EXISTS lock_probe (id BIGINT NOT NULL, v BIGINT NOT NULL, PRIMARY KEY (id)) ENGINE=InnoDB"
+		if IsPostgres(env.db.Dialect) {
+			ddl = "CREATE TABLE IF NOT EXISTS lock_probe (id BIGINT NOT NULL, v BIGINT NOT NULL, PRIMARY KEY (id))"
+		}
+		_, err := env.db.ExecContext(ctx, ddl)
 		require.NoError(t, err)
 		_, err = env.db.ExecContext(ctx, "DELETE FROM lock_probe")
 		require.NoError(t, err)
@@ -349,7 +395,7 @@ func TestIntegrationMySQL(t *testing.T) {
 	})
 
 	t.Run("DialectAgainstLiveServer", func(t *testing.T) {
-		require.Equal(t, "mysql", env.db.Dialect.Name())
+		require.Equal(t, env.driver, env.db.Dialect.Name())
 		_, err := env.db.ExecContext(ctx, "SELECT * FROM golog_t1_no_such_table")
 		require.Error(t, err)
 		require.True(t, env.db.Dialect.IsNoSuchTable(err))
@@ -382,9 +428,9 @@ func TestIntegrationGoldenDBContract(t *testing.T) {
 // with the configured timeouts; it reports which server version the tests ran
 // against, which is handy when a failure is environment specific.
 func TestIntegrationServerVersion(t *testing.T) {
-	env := newMySQLEnv(t)
+	env := newTestEnv(t)
 	var version string
 	require.NoError(t, env.db.QueryRowContext(context.Background(), "SELECT VERSION()").Scan(&version))
 	require.NotEmpty(t, version)
-	fmt.Printf("sqldb: MySQL server version %s\n", version)
+	fmt.Printf("sqldb: %s server version %s\n", env.db.Dialect.Name(), version)
 }

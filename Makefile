@@ -1,4 +1,4 @@
-.PHONY: infra-up infra-down build build-server web-embed docker-image run-dev test vet vet-all test-all ci depcheck web java python all e2e examples-build build-loadgen loadtest loadtest-quick
+.PHONY: infra-up infra-up-pg infra-down build build-server web-embed docker-image run-dev test vet vet-all test-all ci depcheck web java python all e2e examples-build build-loadgen loadtest loadtest-quick
 SHELL := /bin/bash
 JDK17 ?= /usr/lib/jvm/java-17-openjdk-amd64
 JDK8  ?= /usr/lib/jvm/java-8-openjdk-amd64
@@ -14,10 +14,16 @@ GO_MODULES := $(shell find . -name go.mod -not -path './sdk/python/.venv/*' -not
 TESTED_GO_MODULES := ./server ./sdk/go
 AUX_GO_MODULES := $(filter-out $(TESTED_GO_MODULES),$(GO_MODULES))
 
+# infra-up starts MySQL + Redis + S3 (the default development stack).
+# infra-up-pg additionally starts the optional PostgreSQL 16 on 127.0.0.1:15432
+# (profile "postgres"); run the repository tests against it with
+#   source deploy/test.env && GOLOG_TEST_DB_DRIVER=postgres go test ./internal/...
 infra-up:
 	docker compose -f deploy/docker-compose.yml up -d
+infra-up-pg:
+	docker compose -f deploy/docker-compose.yml --profile postgres up -d
 infra-down:
-	docker compose -f deploy/docker-compose.yml down -v
+	docker compose -f deploy/docker-compose.yml --profile postgres down -v
 
 build:
 	cd server && go build ./...

@@ -143,9 +143,13 @@ func (db *DB) BatchInsert(ctx context.Context, table string, cols []string, rows
 }
 
 // BatchUpsert inserts rows like BatchInsert, using the dialect's
-// "INSERT ... ON DUPLICATE KEY UPDATE" form for cols that are not in keyCols.
-// It returns the total affected rows as reported by MySQL (an updated row counts
-// as 2 by default, an unchanged one as 0).
+// "INSERT ... ON DUPLICATE KEY UPDATE" / "ON CONFLICT (keyCols) DO UPDATE" form
+// for cols that are not in keyCols, i.e. keyCols must be the unique key of the
+// upsert.
+//
+// It returns the total affected rows as reported by the server, which differs
+// between the dialects: MySQL counts an updated row as 2 and an unchanged one as
+// 0, PostgreSQL counts both as 1. Callers use the count for logging only.
 func (db *DB) BatchUpsert(ctx context.Context, table string, cols, keyCols []string, rows [][]any) (int64, error) {
 	if ctx == nil {
 		return 0, fmt.Errorf("sqldb: nil context")
@@ -193,7 +197,7 @@ func (db *DB) BatchUpsert(ctx context.Context, table string, cols, keyCols []str
 			return affected, err
 		}
 		n := sp.to - sp.from
-		query := db.Dialect.UpsertSQL(table, cols, keyCols, n)
+		query := db.Dialect.UpsertSQL(table, cols, keyCols, keyCols, n)
 		args := flattenRows(rows[sp.from:sp.to])
 		if db.onStatement != nil {
 			db.onStatement(query, len(args))

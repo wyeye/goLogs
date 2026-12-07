@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/wyeye/goLogs/server/internal/platform/sqldb"
+	"github.com/wyeye/goLogs/server/migrations"
 )
 
 // dsnTimeout bounds the database round trips of expire --dsn and check.
@@ -123,7 +124,9 @@ func writeExpire(w io.Writer, r expireReport) error {
 		return err
 	}
 	for _, t := range r.tables {
-		if _, err := fmt.Fprintf(w, "DROP TABLE IF EXISTS %s;\n", t); err != nil {
+		// PostgreSQL identifiers are double-quoted; MySQL/GoldenDB tables stay
+		// bare (the generated names are lowercase and never keywords).
+		if _, err := fmt.Fprintln(w, migrations.DropTableSQL(r.dialect, t)); err != nil {
 			return err
 		}
 	}
@@ -183,9 +186,11 @@ func expiredFromExisting(names []string, kinds []tableKind, cutoffLabel string) 
 }
 
 // listDayTables opens dsn and returns the schema name plus every table name in
-// that schema. Existing tables are listed through information_schema (the CLI
-// runs with the DBA's credentials, unlike the application which only probes
-// tables with SELECT ... LIMIT 0).
+// that schema. Existing tables are listed through the dialect's
+// information_schema query (the CLI runs with the DBA's credentials, unlike the
+// application which only probes tables with SELECT ... LIMIT 0): MySQL/GoldenDB
+// list the DSN database, PostgreSQL lists the current schema (current_schema(),
+// i.e. the configured search_path).
 func listDayTables(ctx context.Context, dsn, dialect string) (schema string, names []string, err error) {
 	db, err := sqldb.Open(ctx, sqldb.Config{DSN: dsn, Dialect: dialect, MaxOpenConns: 2, MaxIdleConns: 1})
 	if err != nil {
@@ -196,7 +201,7 @@ func listDayTables(ctx context.Context, dsn, dialect string) (schema string, nam
 	if schema == "" {
 		return "", nil, fmt.Errorf("--dsn must select a database (user:pass@tcp(host:port)/dbname)")
 	}
-	rows, err := db.QueryContext(ctx, "SELECT table_name FROM information_schema.tables WHERE table_schema = ?", schema)
+	rows, err := db.QueryContext(ctx, db.Dialect.ListTablesSQL())
 	if err != nil {
 		return "", nil, fmt.Errorf("list tables of %s: %w", schema, err)
 	}

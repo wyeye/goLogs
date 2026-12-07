@@ -14,6 +14,13 @@ import (
 const (
 	// EnvMySQLDSN overrides mysql.dsn (contains the DB password).
 	EnvMySQLDSN = "GOLOG_MYSQL_DSN"
+	// EnvDBDSN overrides database.dsn (contains the DB password). It is the
+	// dialect-neutral successor of GOLOG_MYSQL_DSN.
+	EnvDBDSN = "GOLOG_DB_DSN"
+	// EnvDBDriver overrides database.driver (mysql|goldendb|postgres).
+	EnvDBDriver = "GOLOG_DB_DRIVER"
+	// EnvDBSchema overrides database.schema (the PostgreSQL schema).
+	EnvDBSchema = "GOLOG_DB_SCHEMA"
 	// EnvRedisAddrs overrides redis.addrs (comma separated).
 	EnvRedisAddrs = "GOLOG_REDIS_ADDRS"
 	// EnvRedisPassword overrides redis.password.
@@ -119,6 +126,9 @@ func listSetter(field func(*Config) *[]string) func(*Config, string) error {
 var envOverrides = []envOverride{
 	{EnvMySQLDSN, stringSetter(func(c *Config) *string { return &c.MySQL.DSN })},
 	{"GOLOG_MYSQL_DIALECT", stringSetter(func(c *Config) *string { return &c.MySQL.Dialect })},
+	{EnvDBDSN, stringSetter(func(c *Config) *string { return &c.Database.DSN })},
+	{EnvDBDriver, stringSetter(func(c *Config) *string { return &c.Database.Driver })},
+	{EnvDBSchema, stringSetter(func(c *Config) *string { return &c.Database.Schema })},
 	{EnvRedisAddrs, listSetter(func(c *Config) *[]string { return &c.Redis.Addrs })},
 	{"GOLOG_REDIS_USERNAME", stringSetter(func(c *Config) *string { return &c.Redis.Username })},
 	{EnvRedisPassword, stringSetter(func(c *Config) *string { return &c.Redis.Password })},

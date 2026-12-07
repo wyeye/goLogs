@@ -2,21 +2,18 @@ package mysql_test
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/require"
 
 	"github.com/wyeye/goLogs/server/internal/access/application"
@@ -25,11 +22,9 @@ import (
 	accesshttp "github.com/wyeye/goLogs/server/internal/access/interfaces/http"
 	ingestiondomain "github.com/wyeye/goLogs/server/internal/ingestion/domain"
 	"github.com/wyeye/goLogs/server/internal/platform/sqldb"
+	"github.com/wyeye/goLogs/server/internal/platform/sqldbtest"
 	"github.com/wyeye/goLogs/server/pkg/kernel"
 )
-
-// testDBName is this worker's isolated database (COMMON.md §3).
-const testDBName = "golog_test_ux"
 
 var testClockStart = time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
 
@@ -46,7 +41,7 @@ func (g *seqIDs) Next(time.Time) kernel.RecordID {
 	return kernel.RecordID(1_000_000 + g.n)
 }
 
-// testEnv is one isolated MySQL database with the Access stack wired together.
+// testEnv is one isolated test database with the Access stack wired together.
 type testEnv struct {
 	db    *sqldb.DB
 	store *accessmysql.Store
@@ -57,50 +52,13 @@ type testEnv struct {
 	rules *application.RuleSource
 }
 
-// newTestEnv creates golog_test_t8a, applies the static DDL and drops the database
-// when the test ends. It skips when GOLOG_TEST_MYSQL_ROOT_DSN is not set, so
-// "go test ./..." works without infrastructure.
+// newTestEnv creates the isolated golog_test_ux database, applies the static DDL
+// and drops the database when the test ends.
 func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
-	root := os.Getenv("GOLOG_TEST_MYSQL_ROOT_DSN")
-	if root == "" {
-		t.Skip("GOLOG_TEST_MYSQL_ROOT_DSN not set; skipping MySQL integration test")
-	}
-	adminCfg, err := mysql.ParseDSN(root)
-	require.NoError(t, err)
-	adminCfg.DBName = ""
-	adminCfg.MultiStatements = true
-	admin, err := sql.Open("mysql", adminCfg.FormatDSN())
-	require.NoError(t, err)
-	defer func() { _ = admin.Close() }()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	_, err = admin.ExecContext(ctx, "DROP DATABASE IF EXISTS "+testDBName)
-	require.NoError(t, err)
-	_, err = admin.ExecContext(ctx, "CREATE DATABASE "+testDBName+" CHARACTER SET utf8mb4 COLLATE utf8mb4_bin")
-	require.NoError(t, err)
-
-	// Registered first, so it runs after the pool is closed (cleanup is LIFO).
-	t.Cleanup(func() {
-		cctx, ccancel := context.WithTimeout(context.Background(), 60*time.Second)
-		defer ccancel()
-		admin2, aerr := sql.Open("mysql", adminCfg.FormatDSN())
-		if aerr != nil {
-			return
-		}
-		defer func() { _ = admin2.Close() }()
-		_, _ = admin2.ExecContext(cctx, "DROP DATABASE IF EXISTS "+testDBName)
-	})
-
-	userCfg, err := mysql.ParseDSN(root)
-	require.NoError(t, err)
-	userCfg.DBName = testDBName
-	db, err := sqldb.Open(context.Background(), sqldb.Config{DSN: userCfg.FormatDSN(), Dialect: "mysql", MaxOpenConns: 8, MaxIdleConns: 4})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	require.Equal(t, testDBName, db.Schema())
-	require.NoError(t, sqldb.ApplyStaticDDL(context.Background(), db))
+	// The dialect comes from GOLOG_TEST_DB_DRIVER (internal/platform/sqldbtest):
+	// MySQL by default, PostgreSQL when the variable is set.
+	db := sqldbtest.New(t, "ux").DB
 
 	store, err := accessmysql.New(db)
 	require.NoError(t, err)

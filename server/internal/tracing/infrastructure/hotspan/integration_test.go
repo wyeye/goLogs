@@ -2,76 +2,30 @@ package hotspan_test
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"math/rand/v2"
-	"os"
 	"sort"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	mysqldriver "github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/require"
 
 	"github.com/wyeye/goLogs/server/internal/platform/sqldb"
+	"github.com/wyeye/goLogs/server/internal/platform/sqldbtest"
 	tracingdomain "github.com/wyeye/goLogs/server/internal/tracing/domain"
 	"github.com/wyeye/goLogs/server/internal/tracing/infrastructure/hotspan"
 	"github.com/wyeye/goLogs/server/pkg/kernel"
 	"github.com/wyeye/goLogs/server/pkg/textindex"
 )
 
-// testDBName is this package's isolated database (COMMON.md §3, task t11). The
-// hot-log tests use golog_test_t11 so the two packages can run in parallel.
-const testDBName = "golog_test_t11_span"
-
+// newTestDB creates the isolated golog_test_t11_span database and drops it when
+// the test ends. The dialect comes from GOLOG_TEST_DB_DRIVER
+// (internal/platform/sqldbtest), so the same tests run on MySQL and PostgreSQL.
 func newTestDB(t *testing.T) *sqldb.DB {
 	t.Helper()
-	root := os.Getenv("GOLOG_TEST_MYSQL_ROOT_DSN")
-	if root == "" {
-		t.Skip("GOLOG_TEST_MYSQL_ROOT_DSN not set; skipping MySQL integration test")
-	}
-	adminDSN := dsnWithSchema(t, root, "")
-	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
-	defer cancel()
-
-	admin, err := sql.Open("mysql", adminDSN)
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		cctx, ccancel := context.WithTimeout(context.Background(), 60*time.Second)
-		defer ccancel()
-		a, aerr := sql.Open("mysql", adminDSN)
-		if aerr != nil {
-			return
-		}
-		defer func() { _ = a.Close() }()
-		_, _ = a.ExecContext(cctx, "DROP DATABASE IF EXISTS "+testDBName)
-	})
-	_, err = admin.ExecContext(ctx, "DROP DATABASE IF EXISTS "+testDBName)
-	require.NoError(t, err)
-	_, err = admin.ExecContext(ctx, "CREATE DATABASE "+testDBName+" CHARACTER SET utf8mb4 COLLATE utf8mb4_bin")
-	require.NoError(t, err)
-	_ = admin.Close()
-
-	db, err := sqldb.Open(context.Background(), sqldb.Config{
-		DSN:          dsnWithSchema(t, root, testDBName),
-		Dialect:      "mysql",
-		MaxOpenConns: 8,
-		MaxIdleConns: 4,
-	})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	require.Equal(t, testDBName, db.Schema())
-	return db
-}
-
-func dsnWithSchema(t *testing.T, dsn, schema string) string {
-	t.Helper()
-	cfg, err := mysqldriver.ParseDSN(dsn)
-	require.NoError(t, err)
-	cfg.DBName = schema
-	return cfg.FormatDSN()
+	return sqldbtest.New(t, "t11_span").DB
 }
 
 func shanghai(t *testing.T) *time.Location {

@@ -55,11 +55,27 @@ http:
   # status. Empty = open (development). Prefer GOLOG_HTTP_METRICS_TOKEN.
   metrics_token: ""
 
+# Relational database. `mysql` below is the backward-compatible spelling; the
+# dialect-neutral `database` section is preferred for new deployments and takes
+# precedence field by field (set only one of the two DSNs):
+#
+# database:
+#   # "mysql" (development/CI), "goldendb" (production) or "postgres".
+#   driver: postgres
+#   # libpq DSN; the application account needs DML rights only.
+#   dsn: "postgres://golog:secret@127.0.0.1:5432/golog?sslmode=disable"
+#   # PostgreSQL schema searched first (default public); ignored by MySQL.
+#   schema: public
+#   max_open_conns: 32
+#   max_idle_conns: 16
+#   conn_max_lifetime: 30m
+#   conn_max_idle_time: 5m
 mysql:
   # go-sql-driver/mysql DSN. The application account needs DML rights only
   # (docs/storage.md §4.2). charset/timeouts are merged by the server.
   dsn: "root:golog@tcp(127.0.0.1:13306)/golog?parseTime=false"
-  # "mysql" (development/CI) or "goldendb" (production).
+  # "mysql" (development/CI), "goldendb" (production) or "postgres"; the alias
+  # of database.driver.
   dialect: mysql
   max_open_conns: 32
   max_idle_conns: 16

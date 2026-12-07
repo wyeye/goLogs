@@ -22,7 +22,10 @@ func TestNewDialect(t *testing.T) {
 		{in: "MySQL", name: "mysql"},
 		{in: " goldendb ", name: "goldendb"},
 		{in: "GoldenDB", name: "goldendb"},
-		{in: "postgres", wantErr: true},
+		{in: "postgres", name: "postgres"},
+		{in: "postgresql", name: "postgres"},
+		{in: "pg", name: "postgres"},
+		{in: "oracle", wantErr: true},
 	}
 	for _, c := range cases {
 		d, err := NewDialect(c.in)
@@ -41,6 +44,10 @@ func TestDialectLimits(t *testing.T) {
 		require.Equal(t, 2<<20, d.MaxStatementBytes())
 		require.Equal(t, 65535, d.MaxPlaceholders())
 	}
+	// PostgreSQL's Bind/Parse parameter count is an Int16 (see
+	// Postgres.MaxPlaceholders).
+	require.Equal(t, 2<<20, Postgres{}.MaxStatementBytes())
+	require.Equal(t, 32767, Postgres{}.MaxPlaceholders())
 }
 
 func TestQuoteIdent(t *testing.T) {
@@ -86,15 +93,15 @@ func TestUpsertSQL(t *testing.T) {
 	require.Equal(t,
 		"INSERT INTO `usage_hourly` (`service_id`,`hour_us`,`node_id`,`records`,`bytes`) VALUES (?,?,?,?,?),(?,?,?,?,?) "+
 			"ON DUPLICATE KEY UPDATE `records` = VALUES(`records`), `bytes` = VALUES(`bytes`)",
-		d.UpsertSQL("usage_hourly", cols, keys, 2))
+		d.UpsertSQL("usage_hourly", cols, keys, nil, 2))
 
 	// All columns are key columns: MySQL still needs an assignment.
 	require.Equal(t,
 		"INSERT INTO `t` (`a`,`b`) VALUES (?,?) ON DUPLICATE KEY UPDATE `a` = VALUES(`a`)",
-		d.UpsertSQL("t", []string{"a", "b"}, []string{"a", "b"}, 1))
+		d.UpsertSQL("t", []string{"a", "b"}, []string{"a", "b"}, nil, 1))
 
-	require.Equal(t, "", d.UpsertSQL("", cols, keys, 1))
-	require.Equal(t, "", d.UpsertSQL("t", cols, keys, 0))
+	require.Equal(t, "", d.UpsertSQL("", cols, keys, nil, 1))
+	require.Equal(t, "", d.UpsertSQL("t", cols, keys, nil, 0))
 }
 
 func TestDialectErrorPredicates(t *testing.T) {

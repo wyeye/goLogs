@@ -368,7 +368,7 @@ func TestValidationErrors(t *testing.T) {
 		},
 		{
 			name:    "bad dialect",
-			mutate:  func(c *Config) { c.MySQL.Dialect = "postgres" },
+			mutate:  func(c *Config) { c.MySQL.Dialect = "oracle" },
 			wantSub: "mysql.dialect",
 		},
 		{

@@ -265,3 +265,34 @@ func TestPlannerWatch(t *testing.T) {
 	require.Equal(t, []string{"span_hot_20250101"}, missing)
 	require.Greater(t, db.callCount(), 1)
 }
+
+// TestDDLPlanPostgres checks that the plan is rendered in the configured
+// dialect: PostgreSQL day tables keep their indexes as separate statements and
+// identifiers in DROP statements are double-quoted. MySQL/GoldenDB keep the
+// historical bare form (TestDDLPlan).
+func TestDDLPlanPostgres(t *testing.T) {
+	p, err := NewTablePlanner(TablePlannerConfig{Dialect: "postgres", Location: time.UTC})
+	require.NoError(t, err)
+	now := time.Date(2025, 12, 30, 9, 0, 0, 0, time.UTC)
+
+	plan, err := p.DDLPlan(context.Background(), now, 1, time.UTC)
+	require.NoError(t, err)
+	require.Len(t, plan.Items, 6, "2 CREATE (log+span) + 2x2 DROP")
+
+	create := plan.Items[0]
+	require.Equal(t, "CREATE", create.Action)
+	require.Contains(t, create.SQL, "CREATE TABLE IF NOT EXISTS log_hot_20251230")
+	require.Contains(t, create.SQL, `trace_id       VARCHAR(32) COLLATE "C" NOT NULL DEFAULT ''`)
+	require.Contains(t, create.SQL, "CREATE INDEX IF NOT EXISTS idx_log_hot_20251230_ts ON log_hot_20251230 (ts_us, id)")
+	require.NotContains(t, create.SQL, "ENGINE=")
+	require.NotContains(t, create.SQL, "TINYINT")
+
+	// The default hot_days (15) puts the first dropped day at today-16.
+	require.Equal(t, "DROP", plan.Items[2].Action)
+	require.Equal(t, "log_hot_20251214", plan.Items[2].Table)
+	require.Equal(t, `DROP TABLE IF EXISTS "log_hot_20251214";`, plan.Items[2].SQL)
+	require.Equal(t, `DROP TABLE IF EXISTS "span_hot_20251214";`, plan.Items[3].SQL)
+	for i, sql := range plan.Statements {
+		require.Equal(t, plan.Items[i].SQL, sql)
+	}
+}

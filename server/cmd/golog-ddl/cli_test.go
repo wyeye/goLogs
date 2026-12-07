@@ -89,6 +89,79 @@ func TestStaticGoldenDBMatchesMySQL(t *testing.T) {
 	require.Equal(t, mysqlOut, strings.ReplaceAll(goldenOut, "goldendb", "mysql"))
 }
 
+// TestStaticGoldenPostgres pins the PostgreSQL static DDL script: no MySQL table
+// options, VARCHAR instead of CHAR, standalone CREATE INDEX statements.
+func TestStaticGoldenPostgres(t *testing.T) {
+	t.Parallel()
+	code, stdout, stderr := runCLI(t, "static", "--dialect", "postgres")
+	require.Equal(t, exitOK, code, stderr)
+	requireGolden(t, "static_postgres.golden", stdout)
+	require.Equal(t, 9, strings.Count(stdout, "CREATE TABLE IF NOT EXISTS"))
+	require.Equal(t, 5, strings.Count(stdout, "CREATE INDEX IF NOT EXISTS"))
+	require.NotContains(t, stdout, "ENGINE=")
+	require.NotContains(t, stdout, "TINYINT")
+	require.Contains(t, stdout, `COLLATE "C"`)
+	require.Contains(t, stdout, "CONSTRAINT uk_app_name UNIQUE (name)")
+	require.True(t, strings.HasSuffix(stdout, ";\n"))
+}
+
+// TestStaticDialectAliases checks that the PostgreSQL aliases select the same
+// embedded directory.
+func TestStaticDialectAliases(t *testing.T) {
+	t.Parallel()
+	_, pgOut, stderr := runCLI(t, "static", "--dialect", "postgres")
+	require.Contains(t, pgOut, "dialect=postgres")
+	for _, alias := range []string{"postgresql", "pg", "PostgreSQL"} {
+		code, out, stderr := runCLI(t, "static", "--dialect", alias)
+		require.Equal(t, exitOK, code, stderr)
+		require.Equal(t, pgOut, out, "alias %q", alias)
+	}
+	require.Empty(t, stderr)
+}
+
+// TestPlanPostgresGolden pins the PostgreSQL day-table plan: the day-table
+// indexes are separate statements whose names carry the day suffix, because
+// PostgreSQL index names are schema-global.
+func TestPlanPostgresGolden(t *testing.T) {
+	t.Parallel()
+	code, stdout, stderr := runCLI(t, "plan", "--dialect", "postgres",
+		"--from", "2025-01-31", "--days", "2", "--tz", "UTC")
+	require.Equal(t, exitOK, code, stderr)
+	requireGolden(t, "plan_postgres_utc_2days.golden", stdout)
+	require.Equal(t, 2, strings.Count(stdout, "-- log_hot_"), "one header per log day table")
+	require.Contains(t, stdout, "CREATE INDEX IF NOT EXISTS idx_log_hot_20250131_ts ON log_hot_20250131 (ts_us, id)")
+	require.Contains(t, stdout, "CREATE INDEX IF NOT EXISTS idx_span_hot_20250201_status_start ON span_hot_20250201 (status, start_us)")
+	require.NotContains(t, stdout, "ENGINE=")
+	// The rendered template is executable as-is: every statement ends with ';'.
+	require.True(t, strings.HasSuffix(stdout, ";\n"))
+}
+
+// TestPlanPostgresWithStatic checks the mixed plan (static DDL + day tables).
+func TestPlanPostgresWithStatic(t *testing.T) {
+	t.Parallel()
+	code, stdout, stderr := runCLI(t, "plan", "--dialect", "postgres",
+		"--from", "2025-03-01", "--days", "1", "--tz", "UTC", "--kinds", "span", "--with-static")
+	require.Equal(t, exitOK, code, stderr)
+	require.Contains(t, stdout, "-- postgres/001_meta.sql")
+	require.Contains(t, stdout, "CREATE TABLE IF NOT EXISTS sys_meta")
+	require.Contains(t, stdout, "CREATE TABLE IF NOT EXISTS span_hot_20250301")
+	require.NotContains(t, stdout, "log_hot_20250301")
+}
+
+// TestExpirePostgresQuotesIdentifiers checks that PostgreSQL DROP statements use
+// double-quoted identifiers while MySQL/GoldenDB keep the bare form
+// (TestExpireRangeGolden).
+func TestExpirePostgresQuotesIdentifiers(t *testing.T) {
+	t.Parallel()
+	code, stdout, stderr := runCLI(t, "expire", "--dialect", "postgres",
+		"--keep-days", "7", "--today", "2025-01-20",
+		"--from", "2025-01-01", "--to", "2025-01-15", "--tz", "UTC", "--kinds", "log")
+	require.Equal(t, exitOK, code, stderr)
+	require.Contains(t, stdout, "dialect=postgres")
+	require.Contains(t, stdout, `DROP TABLE IF EXISTS "log_hot_20250112";`)
+	require.NotContains(t, stdout, "DROP TABLE IF EXISTS log_hot_")
+}
+
 func TestPlanGolden(t *testing.T) {
 	t.Parallel()
 	code, stdout, stderr := runCLI(t, "plan", "--from", "2025-01-31", "--days", "2", "--tz", "UTC")

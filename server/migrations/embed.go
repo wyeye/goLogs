@@ -1,10 +1,11 @@
 // Package migrations embeds the SQL DDL shipped with golog-server.
 //
 // The files under mysql/ and goldendb/ are byte-identical copies of
-// docs/ddl/{mysql,goldendb}; a test enforces that they never drift. Production
-// tables are pre-created by a DBA (the application account only has DML), so
-// the embedded copies are used by the golog-ddl CLI and by dev/test schema
-// setup helpers only.
+// docs/ddl/mysql (GoldenDB currently shares the MySQL DDL), and postgres/ is a
+// byte-identical copy of docs/ddl/postgres; a test enforces that they never
+// drift. Production tables are pre-created by a DBA (the application account
+// only has DML), so the embedded copies are used by the golog-ddl CLI and by
+// dev/test schema setup helpers only.
 package migrations
 
 import (
@@ -19,7 +20,7 @@ import (
 
 // FS holds the embedded DDL, laid out as <dialect>/<file>.
 //
-//go:embed mysql/* goldendb/*
+//go:embed mysql/* goldendb/* postgres/*
 var FS embed.FS
 
 // Dialect directory names.
@@ -28,6 +29,10 @@ const (
 	DirMySQL = "mysql"
 	// DirGoldenDB is the GoldenDB dialect directory (production target).
 	DirGoldenDB = "goldendb"
+	// DirPostgres is the PostgreSQL dialect directory (portable alternative
+	// target; the DDL is a per-column translation of DirMySQL, see
+	// docs/ddl/postgres/README.md).
+	DirPostgres = "postgres"
 )
 
 // Day table template file names.
@@ -60,15 +65,19 @@ type File struct {
 }
 
 // NormalizeDialect maps a dialect name to its embedded directory name. An empty
-// name selects MySQL (the development/CI default).
+// name selects MySQL (the development/CI default). PostgreSQL accepts the
+// aliases "postgresql" and "pg".
 func NormalizeDialect(dialect string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(dialect)) {
 	case "", DirMySQL:
 		return DirMySQL, nil
 	case DirGoldenDB:
 		return DirGoldenDB, nil
+	case DirPostgres, "postgresql", "pg":
+		return DirPostgres, nil
 	default:
-		return "", fmt.Errorf("migrations: unknown dialect %q (want %q or %q)", dialect, DirMySQL, DirGoldenDB)
+		return "", fmt.Errorf("migrations: unknown dialect %q (want %q, %q or %q)",
+			dialect, DirMySQL, DirGoldenDB, DirPostgres)
 	}
 }
 
@@ -206,8 +215,10 @@ func RenderDayTable(tmpl, yyyymmdd string) (string, error) {
 	return strings.ReplaceAll(tmpl, DayTableDatePlaceholder, yyyymmdd), nil
 }
 
-// RenderDayTableSQL renders the day-table DDL for one kind and date as a single
-// executable statement (comments stripped, terminated by ";").
+// RenderDayTableSQL renders the day-table DDL for one kind and date as an
+// executable script (comments stripped, one or more statements, each terminated
+// by ";"). MySQL/GoldenDB day tables are a single CREATE TABLE (indexes inline);
+// PostgreSQL also needs the standalone CREATE INDEX statements of the template.
 func RenderDayTableSQL(dialect, kind, yyyymmdd string) (string, error) {
 	tmpl, err := DayTableTemplate(dialect, kind)
 	if err != nil {
@@ -218,12 +229,19 @@ func RenderDayTableSQL(dialect, kind, yyyymmdd string) (string, error) {
 		return "", err
 	}
 	stmts := SplitStatements(rendered)
-	if len(stmts) != 1 {
-		return "", fmt.Errorf("migrations: day-table template for %q rendered %d statements, want 1", kind, len(stmts))
-	}
-	stmt := StripComments(stmts[0])
-	if stmt == "" {
+	if len(stmts) == 0 {
 		return "", fmt.Errorf("migrations: day-table template for %q rendered no SQL", kind)
 	}
-	return stmt, nil
+	parts := make([]string, 0, len(stmts))
+	for _, stmt := range stmts {
+		ddl := StripComments(stmt)
+		if ddl == "" {
+			continue
+		}
+		parts = append(parts, ddl)
+	}
+	if len(parts) == 0 {
+		return "", fmt.Errorf("migrations: day-table template for %q rendered no SQL", kind)
+	}
+	return strings.Join(parts, "\n"), nil
 }

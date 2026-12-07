@@ -27,11 +27,18 @@ const (
 // WithTx runs fn inside a READ COMMITTED transaction and commits it.
 //
 // The transaction is rolled back when fn returns an error and when fn panics
-// (the panic is re-raised after the rollback). Deadlock (1213) and lock-wait
-// timeout (1205) failures are retried (up to 5 and 3 attempts in total
-// respectively) with a small jittered backoff, because the portable SQL subset deliberately relies on
-// single-table short transactions rather than locking discipline
-// (docs/storage.md §2.1).
+// (the panic is re-raised after the rollback). Deadlock (MySQL 1213 /
+// PostgreSQL 40P01), serialization failure (PostgreSQL 40001) and lock-wait
+// timeout (MySQL 1205 / PostgreSQL 55P03) failures are retried (up to 5 and 3
+// attempts in total respectively) with a small jittered backoff, because the
+// portable SQL subset deliberately relies on single-table short transactions
+// rather than locking discipline (docs/storage.md §2.1).
+//
+// A dialect difference both databases share: once a statement inside a
+// transaction fails, PostgreSQL puts the whole transaction into the aborted
+// state, so a caller that wants to continue after an expected error must use
+// the idempotent ON CONFLICT form (Dialect.InsertIgnoreSQL/UpsertSQL) or wrap
+// the risky statement in a savepoint (Savepoint below).
 func (db *DB) WithTx(ctx context.Context, fn func(*sql.Tx) error) error {
 	if ctx == nil {
 		return errors.New("sqldb: nil context")
@@ -52,7 +59,7 @@ func (db *DB) WithTx(ctx context.Context, fn func(*sql.Tx) error) error {
 		if attempt == txMaxAttempts || !db.Dialect.IsDeadlockOrLockTimeout(err) {
 			return err
 		}
-		if mysqlErrNumber(err) == erLockWaitTimeout && attempt >= txMaxLockTimeoutAttempts {
+		if db.Dialect.IsLockTimeout(err) && attempt >= txMaxLockTimeoutAttempts {
 			return err
 		}
 		if ctxErr := ctx.Err(); ctxErr != nil {

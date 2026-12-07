@@ -65,14 +65,11 @@ func ApplyStaticDDLFS(ctx context.Context, db *DB, fsys fs.FS, dialect string) e
 	return EnsureStaticColumns(ctx, db)
 }
 
-// indexExistsSQL counts the indexes named ? on table ? in the current schema.
-const indexExistsSQL = `SELECT COUNT(*) FROM information_schema.STATISTICS
-WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?`
-
 // EnsureSecondaryIndexes creates the secondary indexes of
-// migrations.RequiredIndexes when they are missing. MySQL and GoldenDB have no
-// "CREATE INDEX IF NOT EXISTS", so the existence check uses
-// information_schema.STATISTICS and the ALTER TABLE only runs when count == 0.
+// migrations.RequiredIndexes when they are missing. None of the supported
+// dialects can rely on "CREATE INDEX IF NOT EXISTS" alone (MySQL/GoldenDB do
+// not have it at all), so the existence check is dialect specific
+// (Dialect.IndexExistsSQL) and the CREATE INDEX only runs when count == 0.
 //
 // Existing production deployments run this through the DBA (the application
 // account has no DDL rights); dev/test get it from ApplyStaticDDL.
@@ -83,15 +80,19 @@ func EnsureSecondaryIndexes(ctx context.Context, db *DB) error {
 	if err := db.check(); err != nil {
 		return err
 	}
-	for _, idx := range migrations.RequiredIndexes() {
+	existsSQL := db.Dialect.IndexExistsSQL()
+	// RequiredIndexesFor resolves the dialect's index name: PostgreSQL index
+	// names are schema-global, so a secondary "idx_*" index embeds the table
+	// name there (migrations.Index.NameFor).
+	for _, idx := range migrations.RequiredIndexesFor(db.Dialect.Name()) {
 		var n int
-		if err := db.QueryRowContext(ctx, indexExistsSQL, idx.Table, idx.Name).Scan(&n); err != nil {
+		if err := db.QueryRowContext(ctx, existsSQL, idx.Table, idx.Name).Scan(&n); err != nil {
 			return fmt.Errorf("sqldb: check index %s.%s: %w", idx.Table, idx.Name, err)
 		}
 		if n > 0 {
 			continue
 		}
-		if _, err := db.ExecContext(ctx, idx.AddIndexSQL()); err != nil {
+		if _, err := db.ExecContext(ctx, db.Dialect.AddIndexSQL(idx.Table, idx.Name, idx.Columns)); err != nil {
 			return fmt.Errorf("sqldb: add index %s.%s: %w", idx.Table, idx.Name, err)
 		}
 	}
@@ -140,13 +141,9 @@ func CreateDayTables(ctx context.Context, db *DB, day time.Time, loc *time.Locat
 	return nil
 }
 
-// columnExistsSQL counts the columns named ? of table ? in the current schema.
-const columnExistsSQL = `SELECT COUNT(*) FROM information_schema.COLUMNS
-WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?`
-
 // EnsureStaticColumns adds the columns of migrations.RequiredColumns that an
-// existing database lacks. Like EnsureSecondaryIndexes it checks
-// information_schema first, because MySQL and GoldenDB have no
+// existing database lacks. Like EnsureSecondaryIndexes it checks the dialect's
+// column catalog first, because MySQL and GoldenDB have no
 // "ADD COLUMN IF NOT EXISTS".
 //
 // Existing production deployments run this through the DBA (the application
@@ -158,15 +155,16 @@ func EnsureStaticColumns(ctx context.Context, db *DB) error {
 	if err := db.check(); err != nil {
 		return err
 	}
+	existsSQL := db.Dialect.ColumnExistsSQL()
 	for _, col := range migrations.RequiredColumns() {
 		var n int
-		if err := db.QueryRowContext(ctx, columnExistsSQL, col.Table, col.Name).Scan(&n); err != nil {
+		if err := db.QueryRowContext(ctx, existsSQL, col.Table, col.Name).Scan(&n); err != nil {
 			return fmt.Errorf("sqldb: check column %s.%s: %w", col.Table, col.Name, err)
 		}
 		if n > 0 {
 			continue
 		}
-		if _, err := db.ExecContext(ctx, col.AddColumnSQL()); err != nil {
+		if _, err := db.ExecContext(ctx, db.Dialect.AddColumnSQL(col.Table, col.Name, col.Definition)); err != nil {
 			return fmt.Errorf("sqldb: add column %s.%s: %w", col.Table, col.Name, err)
 		}
 	}

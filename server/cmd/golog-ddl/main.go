@@ -4,7 +4,7 @@
 // has DML rights (docs/storage.md §4.2), so this CLI is the hand-off tool between
 // golog-server and the DBA:
 //
-//	golog-ddl static  [--dialect mysql|goldendb]
+//	golog-ddl static  [--dialect mysql|goldendb|postgres]
 //	golog-ddl plan    --from YYYY-MM-DD --days N [--tz ..] [--dialect ..] [--kinds log,span] [--with-static]
 //	golog-ddl expire  --keep-days N [--today YYYY-MM-DD] [--dsn DSN | --from --to] [--tz ..] [--dialect ..] [--kinds ..]
 //	golog-ddl check   --dsn DSN [--lookahead 3] [--today YYYY-MM-DD] [--tz ..] [--dialect ..] [--kinds ..]
@@ -51,7 +51,8 @@ Commands:
   check    verify that the static tables and upcoming day tables exist
 
 Common flags:
-  --dialect mysql|goldendb   SQL dialect (default mysql)
+  --dialect mysql|goldendb|postgres
+                             SQL dialect (default mysql)
   --tz Asia/Shanghai         bucket time zone of the day-table date (default Asia/Shanghai)
   --kinds log,span           day-table kinds to handle (default log,span)
 
@@ -59,6 +60,7 @@ Examples:
   golog-ddl plan --from 2025-01-01 --days 30 --with-static
   golog-ddl expire --keep-days 7 --dsn 'user:pass@tcp(127.0.0.1:3306)/golog'
   golog-ddl check --dsn 'user:pass@tcp(127.0.0.1:3306)/golog' --lookahead 3
+  golog-ddl plan --dialect postgres --from 2025-01-01 --days 30 --with-static
 
 Run "golog-ddl <command> -h" for the flags of one command.
 `

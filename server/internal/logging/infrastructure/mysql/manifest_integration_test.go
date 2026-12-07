@@ -1,83 +1,30 @@
 package mysql
 
 import (
-	"context"
-	"database/sql"
 	"fmt"
-	"os"
 	"sync"
 	"testing"
 	"time"
 
-	mysqldriver "github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/require"
 
 	"github.com/wyeye/goLogs/server/internal/logging/domain"
 	"github.com/wyeye/goLogs/server/internal/logging/infrastructure/mysql/manifesttest"
 	"github.com/wyeye/goLogs/server/internal/platform/sqldb"
+	"github.com/wyeye/goLogs/server/internal/platform/sqldbtest"
 	"github.com/wyeye/goLogs/server/pkg/kernel"
 )
 
-// testDBName is this worker's isolated database for the manifest contract
-// (PERF-COMMON.md: integration names use the task id, e.g. golog_test_perfc2).
-// Parallel workers run their own databases, so they must not share one.
-const testDBName = "golog_test_perfc2"
-
-// newManifestTestDB creates golog_test_perfc2, applies the static DDL and drops the
-// database again when the test ends. It skips when no MySQL DSN is configured so
-// that `go test ./...` works without infrastructure.
+// newManifestTestDB creates the isolated golog_test_perfc2 database, applies the
+// static DDL and drops it again when the test ends. The dialect comes from
+// GOLOG_TEST_DB_DRIVER (internal/platform/sqldbtest).
 func newManifestTestDB(t *testing.T) *sqldb.DB {
 	t.Helper()
-	root := os.Getenv("GOLOG_TEST_MYSQL_ROOT_DSN")
-	if root == "" {
-		t.Skip("GOLOG_TEST_MYSQL_ROOT_DSN not set; skipping MySQL integration test")
-	}
-	adminDSN := dsnWithSchema(t, root, "")
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-
-	admin, err := sql.Open("mysql", adminDSN)
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		cctx, ccancel := context.WithTimeout(context.Background(), 60*time.Second)
-		defer ccancel()
-		admin2, aerr := sql.Open("mysql", adminDSN)
-		if aerr != nil {
-			return
-		}
-		defer func() { _ = admin2.Close() }()
-		_, _ = admin2.ExecContext(cctx, "DROP DATABASE IF EXISTS "+testDBName)
-	})
-	_, err = admin.ExecContext(ctx, "DROP DATABASE IF EXISTS "+testDBName)
-	require.NoError(t, err)
-	_, err = admin.ExecContext(ctx, "CREATE DATABASE "+testDBName+" CHARACTER SET utf8mb4 COLLATE utf8mb4_bin")
-	require.NoError(t, err)
-	_ = admin.Close()
-
-	db, err := sqldb.Open(context.Background(), sqldb.Config{
-		DSN:          dsnWithSchema(t, root, testDBName),
-		Dialect:      "mysql",
-		MaxOpenConns: 8,
-		MaxIdleConns: 4,
-	})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = db.Close() })
-	require.Equal(t, testDBName, db.Schema())
-	require.NoError(t, sqldb.ApplyStaticDDL(ctx, db))
-	return db
-}
-
-// dsnWithSchema returns dsn pointed at schema ("" = none).
-func dsnWithSchema(t *testing.T, dsn, schema string) string {
-	t.Helper()
-	cfg, err := mysqldriver.ParseDSN(dsn)
-	require.NoError(t, err)
-	cfg.DBName = schema
-	return cfg.FormatDSN()
+	return sqldbtest.New(t, "perfc2").DB
 }
 
 // TestManifestRepositoryContract runs the shared repository contract against a
-// real MySQL 8.0 instance (skip without GOLOG_TEST_MYSQL_ROOT_DSN).
+// real database (MySQL by default, PostgreSQL with GOLOG_TEST_DB_DRIVER).
 func TestManifestRepositoryContract(t *testing.T) {
 	db := newManifestTestDB(t)
 	clock := kernel.NewFakeClock(time.Date(2025, 2, 1, 12, 0, 0, 0, time.UTC))
