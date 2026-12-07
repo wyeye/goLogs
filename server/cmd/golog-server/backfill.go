@@ -15,7 +15,6 @@ import (
 	"github.com/wyeye/goLogs/server/internal/logging/infrastructure/hotlog"
 	logmysql "github.com/wyeye/goLogs/server/internal/logging/infrastructure/mysql"
 	"github.com/wyeye/goLogs/server/internal/platform/config"
-	"github.com/wyeye/goLogs/server/internal/platform/objstore"
 	"github.com/wyeye/goLogs/server/internal/platform/sqldb"
 	retentionapp "github.com/wyeye/goLogs/server/internal/retention/application"
 	retentionmysql "github.com/wyeye/goLogs/server/internal/retention/infrastructure/mysql"
@@ -50,13 +49,9 @@ func runBackfill(ctx context.Context, cfg *config.Config, bo backfillOptions, lo
 		return fmt.Errorf("open database: %w", err)
 	}
 	defer func() { _ = db.Close() }()
-	store, err := objstore.NewS3(objstore.Config{
-		Endpoint: cfg.S3.Endpoint, AccessKey: cfg.S3.AccessKey, SecretKey: cfg.S3.SecretKey, Region: cfg.S3.Region,
-		UseSSL: cfg.S3.UseSSL, PathStyle: cfg.S3.PathStyle, Bucket: cfg.S3.Bucket, CAFile: cfg.S3.CAFile,
-		InsecureSkipVerify: cfg.S3.InsecureSkipVerify, Timeout: cfg.S3.Timeout.D(), MaxRetries: cfg.S3.MaxRetries,
-	})
+	store, err := openStore(ctx, cfg)
 	if err != nil {
-		return fmt.Errorf("create s3 store: %w", err)
+		return fmt.Errorf("open object store: %w", err)
 	}
 	clock := kernel.SystemClock{}
 	ids, err := kernel.NewSnowflake(0) // only used for reads here

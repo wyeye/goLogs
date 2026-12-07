@@ -1,0 +1,70 @@
+# goLogs server configuration: single node with the LOCAL object store.
+#
+# Copy of the structure of deploy/golog.example.yaml with the smallest set of
+# values that deviates from the defaults: every other key keeps its documented
+# default (see deploy/golog.example.yaml and docs/operations.md §2/§2.3).
+#
+# The local store is a single-node backend: every role runs in this process
+# (roles: all) and the segment directory is the only source of truth, so it must
+# be backed up. NFS is not supported; the directory has to be on a local disk.
+#
+#   <dir>/data/<key>       objects (glseg segments, dead letters, ...)
+#   <dir>/meta/<key>.json  user metadata
+#   <dir>/tmp/             staging area of in-flight uploads
+#
+# chunk_manifest.s3_key keeps the relative key, so moving to S3 later is a plain
+# copy of <dir>/data/ under the same keys (then set storage.type: s3 and fill in
+# the s3 section from deploy/golog.example.yaml).
+
+# Every role in one process: required by storage.type: local (docs/operations.md
+# §2.3). A multi-process deployment must use storage.type: s3.
+roles: all
+
+http:
+  listen: ":8080"
+  # Console/query API tokens; each at least 12 characters. Prefer
+  # GOLOG_CONSOLE_TOKENS in production.
+  console_tokens: ["dev-console-token-change-me"]
+  # Keep 0: Live Tail is an SSE stream.
+  write_timeout: 0
+  # Protects /metrics and the detailed /readyz (>= 16 characters).
+  metrics_token: ""
+
+mysql:
+  # The application account needs DML rights only; the static tables are
+  # pre-created by the DBA (docs/storage.md §4.2). Development:
+  # `golog-server --auto-migrate` creates them (and the upcoming day tables).
+  dsn: "root:golog@tcp(127.0.0.1:13306)/golog?parseTime=false"
+  dialect: mysql
+
+redis:
+  addrs: ["127.0.0.1:16379"]
+  prefix: "golog:"
+
+# Local file system object store (docs/operations.md §2.3).
+# Size the disk for the whole cold layer: retention.cold_days of segments plus
+# the temporary space of a compaction run (up to 2x the segment being merged).
+storage:
+  type: local
+  local:
+    dir: "/var/lib/golog/objects"
+
+# The s3 section is not required (and not used) in local mode.
+
+# Time zone of the day tables and of the hour segment buckets. Immutable after
+# the first start (recorded in sys_meta).
+bucket_tz: "Asia/Shanghai"
+
+retention:
+  hot_days: 15
+  cold_days: 180
+  hot_min_level: WARN
+
+query:
+  # Signs the pagination cursors; must stay identical across restarts (and
+  # across query nodes in a multi-node deployment).
+  cursor_secret: "dev-cursor-secret-change-me-0123456789"
+
+logging:
+  level: info
+  json: false

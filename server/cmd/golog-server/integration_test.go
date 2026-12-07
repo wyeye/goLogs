@@ -513,7 +513,7 @@ func TestFullServerEndToEnd(t *testing.T) {
 	for i, c := range ready.Checks {
 		names[i] = c.Name
 	}
-	require.Subset(t, names, []string{"mysql", "redis", "s3", "buffer", "day_tables"})
+	require.Subset(t, names, []string{"mysql", "redis", "store", "buffer", "day_tables"})
 
 	status, metricsBody := api.do(http.MethodGet, "/metrics", "", nil)
 	require.Equal(t, http.StatusOK, status)

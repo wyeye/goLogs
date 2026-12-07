@@ -33,6 +33,10 @@ const (
 	EnvS3SecretKey = "GOLOG_S3_SECRET_KEY"
 	// EnvS3Bucket overrides s3.bucket.
 	EnvS3Bucket = "GOLOG_S3_BUCKET"
+	// EnvStorageType overrides storage.type ("s3" or "local").
+	EnvStorageType = "GOLOG_STORAGE_TYPE"
+	// EnvStorageLocalDir overrides storage.local.dir (the local store root).
+	EnvStorageLocalDir = "GOLOG_STORAGE_LOCAL_DIR"
 	// EnvConsoleTokens overrides http.console_tokens (comma separated).
 	EnvConsoleTokens = "GOLOG_CONSOLE_TOKENS"
 	// EnvCursorSecret overrides query.cursor_secret.
@@ -141,6 +145,8 @@ var envOverrides = []envOverride{
 	{"GOLOG_S3_REGION", stringSetter(func(c *Config) *string { return &c.S3.Region })},
 	{"GOLOG_S3_USE_SSL", boolSetter(func(c *Config) *bool { return &c.S3.UseSSL })},
 	{"GOLOG_S3_PATH_STYLE", boolSetter(func(c *Config) *bool { return &c.S3.PathStyle })},
+	{EnvStorageType, stringSetter(func(c *Config) *string { return &c.Storage.Type })},
+	{EnvStorageLocalDir, stringSetter(func(c *Config) *string { return &c.Storage.Local.Dir })},
 	{EnvConsoleTokens, listSetter(func(c *Config) *[]string { return &c.HTTP.ConsoleTokens })},
 	{EnvCursorSecret, stringSetter(func(c *Config) *string { return &c.Query.CursorSecret })},
 	{EnvNodeID, stringSetter(func(c *Config) *string { return &c.Node.ID })},

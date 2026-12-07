@@ -366,8 +366,8 @@ func (a *App) supErr() error {
 	return a.sup.Err()
 }
 
-// openMiddleware opens MySQL, Redis and (only when a role needs segments) S3,
-// and verifies the relational tables.
+// openMiddleware opens MySQL, Redis and (only when a role needs segments) the
+// object store, and verifies the relational tables.
 func (a *App) openMiddleware(ctx context.Context) error {
 	dbCfg := a.cfg.ResolveDatabase()
 	db, err := sqldb.Open(ctx, sqldb.Config{
@@ -427,37 +427,15 @@ func (a *App) openMiddleware(ctx context.Context) error {
 	a.leases.SetLogger(a.log)
 
 	if a.needsStore() {
-		store, err := objstore.NewS3(objstore.Config{
-			Endpoint:            a.cfg.S3.Endpoint,
-			AccessKey:           a.cfg.S3.AccessKey,
-			SecretKey:           a.cfg.S3.SecretKey,
-			Region:              a.cfg.S3.Region,
-			UseSSL:              a.cfg.S3.UseSSL,
-			PathStyle:           a.cfg.S3.PathStyle,
-			Bucket:              a.cfg.S3.Bucket,
-			CAFile:              a.cfg.S3.CAFile,
-			InsecureSkipVerify:  a.cfg.S3.InsecureSkipVerify,
-			Timeout:             a.cfg.S3.Timeout.D(),
-			MaxRetries:          a.cfg.S3.MaxRetries,
-			MaxIdleConnsPerHost: s3MaxIdleConnsPerHost(a.cfg),
-			// C1 (perf/c1-compactor): explicit multipart layout for known-size
-			// large uploads (docs/perf-design.md §4 item 5).
-			UploadPartSize:    a.cfg.S3.UploadPartSize.Bytes(),
-			UploadConcurrency: a.cfg.S3.UploadConcurrency,
-		})
+		store, err := openStore(ctx, a.cfg)
 		if err != nil {
-			return fmt.Errorf("golog-server: create s3 store: %w", err)
+			return fmt.Errorf("golog-server: %w", err)
 		}
 		a.store = store
-		if a.cfg.S3.CreateBucket {
-			if err := objstore.EnsureBucket(ctx, objstore.Config{
-				Endpoint: a.cfg.S3.Endpoint, AccessKey: a.cfg.S3.AccessKey,
-				SecretKey: a.cfg.S3.SecretKey, Region: a.cfg.S3.Region,
-				UseSSL: a.cfg.S3.UseSSL, PathStyle: a.cfg.S3.PathStyle,
-				Bucket: a.cfg.S3.Bucket, CAFile: a.cfg.S3.CAFile,
-				InsecureSkipVerify: a.cfg.S3.InsecureSkipVerify,
-				Timeout:            a.cfg.S3.Timeout.D(),
-			}); err != nil {
+		// Bucket creation is an S3-only development convenience; the local store
+		// creates its directories when it is opened.
+		if a.cfg.Storage.IsS3() && a.cfg.S3.CreateBucket {
+			if err := objstore.EnsureBucket(ctx, s3Config(a.cfg)); err != nil {
 				return fmt.Errorf("golog-server: ensure s3 bucket: %w", err)
 			}
 			a.log.Info("s3 bucket ensured", "bucket", a.cfg.S3.Bucket)
@@ -567,24 +545,13 @@ func (a *App) minRedisPoolSize() int {
 	return base
 }
 
-// needsStore reports whether any configured role uses S3. The indexer is
-// included: it quarantines undecodable buffer entries as objects before
-// acknowledging them (R1-016).
+// needsStore reports whether any configured role uses the object store. The
+// indexer is included: it quarantines undecodable buffer entries as objects
+// before acknowledging them (R1-016).
 func (a *App) needsStore() bool {
 	r := a.cfg.Roles
 	return r.Has(config.RoleChunker) || r.Has(config.RoleIndexer) || r.Has(config.RoleCompactor) ||
 		r.Has(config.RoleRetention) || r.Has(config.RoleQuery)
-}
-
-// s3MaxIdleConnsPerHost returns the idle connection pool size per S3 host. The
-// unset default is max(64, query.global_concurrency): the process-wide cold-read
-// gate (docs/perf-design.md §3 Q2) must fit into the pool, otherwise every range
-// GET waits for a reconnect and a fresh TLS handshake.
-func s3MaxIdleConnsPerHost(cfg *config.Config) int {
-	if cfg.S3.MaxIdleConnsPerHost > 0 {
-		return cfg.S3.MaxIdleConnsPerHost
-	}
-	return max(64, cfg.Query.GlobalConcurrency)
 }
 
 // needsBuffer reports whether any configured role consumes the DurableBuffer.

@@ -846,8 +846,9 @@ func mustLevel(raw string) kernel.Level {
 	return level
 }
 
-// registerReadinessChecks wires /readyz: MySQL, Redis, S3 and the buffer are
-// critical; the upcoming day tables are a warning (docs/storage.md §4.2).
+// registerReadinessChecks wires /readyz: MySQL, Redis, the object store and the
+// buffer are critical; the upcoming day tables are a warning (docs/storage.md
+// §4.2).
 func (a *App) registerReadinessChecks() error {
 	if err := a.ready.Add(obs.Check{
 		Name: "mysql", Critical: true,
@@ -1062,14 +1063,15 @@ func notFoundJSON(mux *http.ServeMux) http.Handler {
 	})
 }
 
-// storeProbeCheck is the S3 readiness probe: a HEAD of a fixed sentinel key
-// instead of a LIST. A LIST is the most expensive S3 call and gets slower with
-// every stored object, while a HEAD/NoSuchKey answer proves reachability just as
-// well (R1-023).
+// storeProbeCheck is the object store readiness probe: a HEAD of a fixed
+// sentinel key instead of a LIST. A LIST is the most expensive store call and
+// gets slower with every stored object, while a HEAD/NoSuchKey answer proves
+// reachability just as well (R1-023). The check is named "store" because the
+// backend is selected by storage.type (s3 or local).
 func storeProbeCheck(store objstore.Store) obs.Check {
 	const probeKey = "golog-readiness-probe/head"
 	return obs.Check{
-		Name: "s3", Critical: true,
+		Name: "store", Critical: true,
 		Fn: func(ctx context.Context) error {
 			_, err := store.Head(ctx, probeKey)
 			if err == nil || errors.Is(err, objstore.ErrNotFound) {

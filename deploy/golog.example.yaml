@@ -5,7 +5,8 @@
 # ${NAME:-default}. Secret keys should be supplied through their GOLOG_*
 # environment override instead of being committed:
 #   GOLOG_MYSQL_DSN, GOLOG_REDIS_PASSWORD, GOLOG_S3_ACCESS_KEY,
-#   GOLOG_S3_SECRET_KEY, GOLOG_CONSOLE_TOKENS, GOLOG_CURSOR_SECRET,
+#   GOLOG_S3_SECRET_KEY, GOLOG_STORAGE_TYPE, GOLOG_STORAGE_LOCAL_DIR,
+#   GOLOG_CONSOLE_TOKENS, GOLOG_CURSOR_SECRET,
 #   GOLOG_HTTP_METRICS_TOKEN, GOLOG_CHUNKER_DEAD_LETTER_PREFIX,
 #   GOLOG_INDEXER_DEAD_LETTER_PREFIX.
 #
@@ -100,6 +101,19 @@ redis:
   dial_timeout: 5s
   read_timeout: 5s
   write_timeout: 5s
+
+# Object store backend of the segments (docs/operations.md §2.3):
+#   s3     S3-compatible object store (default; the s3 section below).
+#   local  a directory of the local file system, for single-node deployments
+#          without S3/MinIO (roles: all; not supported on NFS). The objects live
+#          in <dir>/data/<key>, their metadata in <dir>/meta/, uploads are staged
+#          in <dir>/tmp/, and chunk_manifest.s3_key keeps the relative key, so a
+#          later move to S3 is a plain copy under the same keys.
+storage:
+  type: s3
+  # Local store root, used when type is "local". Created at startup.
+  # local:
+  #   dir: "/var/lib/golog/objects"
 
 s3:
   # S3-compatible endpoint WITHOUT scheme, e.g. "s3.internal:9000".

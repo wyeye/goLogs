@@ -15,7 +15,7 @@ English | [简体中文](README.zh-CN.md)
 
 ## Key Features
 
-- **Minimal Infrastructure Footprint**: Built exclusively on MySQL 8.0 / GoldenDB (metadata, segment manifests, hot tables), Redis 7 (durable Streams buffer, dedupe, quotas, leases, Live Tail Pub/Sub), and S3-compatible object storage.
+- **Minimal Infrastructure Footprint**: Built exclusively on MySQL 8.0 / GoldenDB (metadata, segment manifests, hot tables), Redis 7 (durable Streams buffer, dedupe, quotas, leases, Live Tail Pub/Sub), and S3-compatible object storage. For a single-node install the object store can be replaced by a local directory (`storage.type: local`, no S3 required; constraints in [docs/operations.md](docs/operations.md) §2.3).
 - **Hot/Cold Tiered Storage (`glseg v2`)**:
   - **Cold / Full Source of Truth (S3)**: All logs and spans are packed into immutable columnar `.glseg` v2 segments with zstd-compressed column groups, block-level token inverted indexes, Bloom filters, predicate pushdown, lazy materialization, and SLRU block / tiered footer caches (default 180-day retention).
   - **Hot Path (MySQL / GoldenDB)**: `WARN+` logs and sampled/error spans are indexed into daily hot tables (`log_hot_YYYYMMDD`, `span_hot_YYYYMMDD`) for sub-second retrieval (default 15-day retention).

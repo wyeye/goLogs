@@ -218,7 +218,7 @@ infrastructure (sqldb 仓储、s3、kafka/wal、事件总线、时钟)
 
 ## 7. 可观测性（自监控）
 
-`/metrics`（Prometheus）、`/healthz`（存活）、`/readyz`（依赖就绪，含缓冲、关系库、S3、缺表巡检）。
+`/metrics`（Prometheus）、`/healthz`（存活）、`/readyz`（依赖就绪，含缓冲、关系库、对象存储 `store`（S3 或本地）、缺表巡检）。
 
 核心指标：`golog_ingest_bytes_total{app}`、`golog_ingest_records_total{kind}`、`golog_ingest_dropped_total{reason}`、`golog_ingest_rejected_total{reason}`、`golog_ingest_inflight_bytes`、`golog_ingest_admission_rejected_total`、`golog_buffer_len{partition}`、`golog_buffer_pending{group}`、`golog_buffer_lag{group,partition}`、`golog_buffer_used_memory_bytes`、`golog_buffer_trim_total`、`golog_buffer_trim_errors_total`、`golog_buffer_hard_trim_dropped_total`、`golog_buffer_hard_trim_unacked_dropped_total`、`golog_chunk_commit_seconds`、`golog_chunk_open_bytes`、`golog_hot_missing_tables`、`golog_catalog_usage_rows_dropped_total`、`golog_query_scanned_bytes`、`golog_query_duration_seconds{path}`、`golog_compaction_backlog`、`golog_cold_segment_error_total{reason}`、`golog_hot_scan_truncated_total{table}`、`golog_deadletter_total{stage,reason}`、`golog_footer_cache_{hits,misses}_total{tier}`、`golog_footer_cache_{bytes,entries}{tier}`、`golog_footer_index_lazy_loads_total`、`golog_footer_prewarm_{loaded,errors}`、`golog_footer_prewarm_lag_seconds`、`golog_footer_disk_{hits,misses,errors}_total`、`golog_compaction_merged_total{kind,level}`（C2 起带 `level` 标签：1=开放小时早期合并，2=最终合并）、`golog_compaction_early_merged_total{kind}`、`golog_compaction_stream_fallback_total{kind}`（乱序源回退到 builder 路径）。
 
