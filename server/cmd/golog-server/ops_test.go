@@ -44,11 +44,12 @@ func (s *countingStore) List(ctx context.Context, prefix string, fn func(objstor
 	return s.Store.List(ctx, prefix, fn)
 }
 
-// TestS3ReadinessProbeUsesHead is the R1-023 regression test: a readiness probe
-// must not issue a LIST on every interval.
-func TestS3ReadinessProbeUsesHead(t *testing.T) {
+// TestStoreReadinessProbeUsesHead is the R1-023 regression test: a readiness
+// probe must not issue a LIST on every interval.
+func TestStoreReadinessProbeUsesHead(t *testing.T) {
 	store := &countingStore{Store: objstore.NewMemory()}
 	check := storeProbeCheck(store)
+	require.Equal(t, "store", check.Name)
 	require.NoError(t, check.Fn(context.Background()))
 	// A missing probe object still proves reachability.
 	require.EqualValues(t, 1, store.heads.Load())

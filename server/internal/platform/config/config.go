@@ -141,6 +141,43 @@ func normalizeRoles(in []string) (Roles, error) {
 	return out, nil
 }
 
+// Object store backend types of storage.type (docs/operations.md §2).
+const (
+	// StorageTypeS3 is the S3-compatible object store (the default).
+	StorageTypeS3 = "s3"
+	// StorageTypeLocal is the local file system store: single-node deployments
+	// and development (docs/operations.md §2.3).
+	StorageTypeLocal = "local"
+)
+
+// Storage selects the object store backend that holds the segments
+// (docs/storage.md §5). The default, also used when type is empty, is s3.
+type Storage struct {
+	// Type is "s3" (default) or "local".
+	Type string `yaml:"type"`
+	// Local configures the local file system store (storage.type: local).
+	Local LocalStorage `yaml:"local"`
+}
+
+// LocalStorage configures the local file system store.
+type LocalStorage struct {
+	// Dir is the root directory of the store; it is created when missing and
+	// must be on a local disk (not on NFS).
+	Dir string `yaml:"dir"`
+}
+
+// IsS3 reports whether the S3 backend is selected (an empty type means s3, so
+// configurations written before storage.type existed keep working).
+func (s Storage) IsS3() bool {
+	t := strings.ToLower(strings.TrimSpace(s.Type))
+	return t == "" || t == StorageTypeS3
+}
+
+// IsLocal reports whether the local file system backend is selected.
+func (s Storage) IsLocal() bool {
+	return strings.ToLower(strings.TrimSpace(s.Type)) == StorageTypeLocal
+}
+
 // Config is the whole golog-server configuration. See deploy/golog.example.yaml
 // for a documented example and docs/operations.md for the reference.
 type Config struct {
@@ -149,6 +186,7 @@ type Config struct {
 	HTTP      HTTP      `yaml:"http"`
 	MySQL     MySQL     `yaml:"mysql"`
 	Redis     Redis     `yaml:"redis"`
+	Storage   Storage   `yaml:"storage"`
 	S3        S3        `yaml:"s3"`
 	Buffer    Buffer    `yaml:"buffer"`
 	BucketTZ  string    `yaml:"bucket_tz"`
@@ -771,6 +809,9 @@ func Default() Config {
 			Timeout:    Duration(60 * 1e9),
 			MaxRetries: 3,
 		},
+		// storage.type defaults to the S3-compatible store, so a configuration
+		// written before the storage section existed behaves unchanged.
+		Storage: Storage{Type: StorageTypeS3},
 		Buffer: Buffer{
 			Partitions:       16,
 			Groups:           []string{"chunker", "indexer"},
@@ -1078,6 +1119,14 @@ func (c *Config) normalize() error {
 	if strings.TrimSpace(c.S3.Region) == "" && c.S3.Endpoint != "" {
 		c.S3.Region = "us-east-1"
 	}
+	// Object store selection: an empty storage.type means s3 (backward
+	// compatible), and the local directory is used verbatim (it must not be
+	// rewritten to an absolute path here: the composition root resolves it).
+	c.Storage.Type = strings.ToLower(strings.TrimSpace(c.Storage.Type))
+	if c.Storage.Type == "" {
+		c.Storage.Type = StorageTypeS3
+	}
+	c.Storage.Local.Dir = strings.TrimSpace(c.Storage.Local.Dir)
 	// Memory/backlog safety valves: 0 means "use the code default" (the values in
 	// Default) so an explicit `key: 0` cannot silently disable a limit.
 	if c.Chunker.MaxOpenBuilders == 0 {

@@ -38,8 +38,15 @@ func (c *Config) InsecureWarnings() []string {
 	if strings.Contains(strings.ToLower(c.Query.CursorSecret), placeholderMarker) {
 		out = append(out, "query.cursor_secret still contains the example placeholder secret; replace it (GOLOG_CURSOR_SECRET)")
 	}
-	if strings.Contains(strings.ToLower(c.S3.SecretKey), "gologsecret") {
+	if c.Storage.IsS3() && strings.Contains(strings.ToLower(c.S3.SecretKey), "gologsecret") {
 		out = append(out, "s3.secret_key is the example development secret; replace it (GOLOG_S3_SECRET_KEY)")
+	}
+	// The local store is a single-node backend (docs/operations.md §2.3): a
+	// deployment that split the roles over several processes gets a warning, not
+	// an error, because a shared file system with one writer per key is a valid
+	// (if discouraged) setup.
+	if c.Storage.IsLocal() && !c.allRolesInOneProcess() {
+		out = append(out, "storage.type is local: the local object store is meant for a single-node deployment (roles: all); with the roles split over several processes it requires a shared file system and is not supported on NFS")
 	}
 	if c.HTTP.AuthDisabled && c.Roles.Has(RoleQuery) {
 		out = append(out, "http.auth_disabled is set: the console and admin API accept unauthenticated requests")
@@ -48,6 +55,17 @@ func (c *Config) InsecureWarnings() []string {
 		out = append(out, "http.metrics_token is empty: /metrics and the detailed /readyz are served without authentication")
 	}
 	return out
+}
+
+// allRolesInOneProcess reports whether every deployable role runs in this
+// process (the "roles: all" development shorthand after normalisation).
+func (c *Config) allRolesInOneProcess() bool {
+	for _, r := range AllRoles() {
+		if !c.Roles.Has(r) {
+			return false
+		}
+	}
+	return true
 }
 
 // Validate checks the configuration and returns a (multi-)error describing every
@@ -134,18 +152,29 @@ func (c *Config) Validate() error {
 		add("redis.pool_size: must not be negative")
 	}
 
-	// S3 is required by the roles that read or write segments, and by the
-	// indexer: quarantined (undecodable) buffer entries are made durable as objects
-	// below chunker/indexer.dead_letter_prefix before they are acknowledged
+	// Object storage: storage.type selects the backend of the segments
+	// (docs/operations.md §2). The segment readers/writers require one, and so
+	// does the indexer: it quarantines undecodable buffer entries as objects
+	// below chunker/indexer.dead_letter_prefix before it acknowledges them
 	// (R1-016).
-	if c.Roles.Has(RoleChunker) || c.Roles.Has(RoleIndexer) || c.Roles.Has(RoleCompactor) ||
-		c.Roles.Has(RoleRetention) || c.Roles.Has(RoleQuery) {
-		if strings.TrimSpace(c.S3.Endpoint) == "" {
-			add("s3.endpoint: required by the chunker/indexer/compactor/retention/query roles")
+	needsStore := c.Roles.Has(RoleChunker) || c.Roles.Has(RoleIndexer) || c.Roles.Has(RoleCompactor) ||
+		c.Roles.Has(RoleRetention) || c.Roles.Has(RoleQuery)
+	switch {
+	case c.Storage.IsS3():
+		if needsStore {
+			if strings.TrimSpace(c.S3.Endpoint) == "" {
+				add("s3.endpoint: required by the chunker/indexer/compactor/retention/query roles")
+			}
+			if strings.TrimSpace(c.S3.Bucket) == "" {
+				add("s3.bucket: required by the chunker/indexer/compactor/retention/query roles")
+			}
 		}
-		if strings.TrimSpace(c.S3.Bucket) == "" {
-			add("s3.bucket: required by the chunker/indexer/compactor/retention/query roles")
+	case c.Storage.IsLocal():
+		if strings.TrimSpace(c.Storage.Local.Dir) == "" {
+			add("storage.local.dir: required when storage.type is %q (the root directory of the local object store)", StorageTypeLocal)
 		}
+	default:
+		add("storage.type: unknown type %q (want %q or %q)", c.Storage.Type, StorageTypeS3, StorageTypeLocal)
 	}
 	// Skipping TLS verification only makes sense when TLS is used at all; with
 	// use_ssl=false the flag is silently meaningless, which hides a

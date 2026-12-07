@@ -68,7 +68,8 @@ docker run -d --name golog \
    晚到的 DBA 建表会把所有热表角色打成崩溃循环（[storage.md](storage.md) §4.2）；
 4. 写入/校验 `sys_meta`（`schema_version`、`bucket_tz`，不一致拒绝启动）；
 5. 连接 Redis（Ping）；
-6. 需要分段的角色创建 S3 客户端（`s3.create_bucket` 仅在开发时自动建桶）；
+6. 需要分段的角色按 `storage.type` 创建对象存储客户端：`s3`（默认，`s3.create_bucket`
+   仅在开发时自动建桶）或 `local`（本地目录，见 §2.3）；
 7. 通过 Redis 租约认领雪花节点位（10 位，`golog:node:{<n>}` 与实例键
    `golog:node:{<n>}:i`，花括号是 Redis Cluster 哈希标签），持续续期。两个键分别保存
    owner（`node.id`）和本进程随机 `instance` 令牌：同一 `node.id` 的第二个进程不会
@@ -111,7 +112,8 @@ context（SSE 处理器观察到后关闭流并返回），再继续排空；排
 | `http` | `listen`、超时、TLS、`console_tokens[_file]`、`auth_disabled`、`metrics_token` | **`write_timeout` 保持 0**，否则 SSE 被切断；控制台令牌（`console_tokens`）**每个至少 12 字符**（`MinConsoleTokenLen`，等同完全管理权限）；`metrics_token` 保护 `/metrics` 与详细 `/readyz`（见 §5），设置时至少 16 字符 |
 | `mysql` | `dsn`、`dialect`、连接池 | `dialect=mysql|goldendb` |
 | `redis` | `addrs`、`master_name`、`tls`、`prefix` | 多地址无 `master_name` ⇒ cluster |
-| `s3` | `endpoint`（无 scheme）、`bucket`、`path_style`、`ca_file` | 生产用环境变量给密钥 |
+| `storage` | `type`（`s3` 默认 / `local`）、`local.dir` | 对象存储后端选择（§2.3）；`type` 为空按 `s3` 处理（向后兼容），只有 `type: s3` 才要求 `s3.endpoint`/`s3.bucket` |
+| `s3` | `endpoint`（无 scheme）、`bucket`、`path_style`、`ca_file` | 生产用环境变量给密钥；`storage.type: local` 时不使用本段 |
 | `buffer` | `partitions`(16)、`groups`、`trim_interval`(60s)、`max_len_approx`、`compression`、`hot_split`、`hot_max_len_approx` | 改分区数需要清空/迁移旧 Stream；`max_len_approx` 只是应急硬上限（默认 `2 × ingest.max_partition_len`，负值关闭），必须大于 `ingest.max_partition_len`；`hot_split` 是 R2 热流分离（默认 false，切换必须按 §5.1 R7 排空），`hot_max_len_approx` 是热流的应急上限（0 = 跟随 `max_len_approx`） |
 | `bucket_tz` | 默认 `Asia/Shanghai` | **首启后不可更改**（写入 `sys_meta` 校验） |
 | `retention` | `hot_days`(15)、`cold_days`(180)、`hot_min_level`(WARN)、janitor/巡检间隔 | |
@@ -130,6 +132,7 @@ context（SSE 处理器观察到后关闭流并返回），再继续排空；排
 | `GOLOG_MYSQL_DSN` / `GOLOG_MYSQL_DIALECT` | `mysql.dsn` / `mysql.dialect` |
 | `GOLOG_REDIS_ADDRS`（逗号分隔）/ `GOLOG_REDIS_USERNAME` / `GOLOG_REDIS_PASSWORD` / `GOLOG_REDIS_DB` / `GOLOG_REDIS_PREFIX` | `redis.*` |
 | `GOLOG_S3_ENDPOINT` / `GOLOG_S3_ACCESS_KEY` / `GOLOG_S3_SECRET_KEY` / `GOLOG_S3_BUCKET` / `GOLOG_S3_REGION` / `GOLOG_S3_USE_SSL` / `GOLOG_S3_PATH_STYLE` | `s3.*` |
+| `GOLOG_STORAGE_TYPE` / `GOLOG_STORAGE_LOCAL_DIR` | `storage.type` / `storage.local.dir` |
 | `GOLOG_CONSOLE_TOKENS`（逗号分隔） | `http.console_tokens` |
 | `GOLOG_CURSOR_SECRET` | `query.cursor_secret` |
 | `GOLOG_NODE_ID` / `GOLOG_LOG_LEVEL` / `GOLOG_HTTP_LISTEN` / `GOLOG_BUCKET_TZ` | 同名配置项 |
@@ -155,6 +158,30 @@ golog-server config-check --config /etc/golog/golog.yaml
 | `s3.secret_key is the example development secret` | 用的是 compose/样例里的开发 S3 密钥 | 用环境变量注入真实密钥 |
 | `http.auth_disabled is set` | query 角色不鉴权（仅当 roles 含 `query`） | 生产必须关闭（§6） |
 | `http.metrics_token is empty` | `/metrics` 与详细 `/readyz` 默认开放，会泄露应用名/流量等标签 | 设置 `metrics_token`（≥16 字符）或从网络层限制访问 |
+| `storage.type is local` | 本地对象存储只适用于单节点（`roles: all`）或“一个 key 只有一个写进程”的共享文件系统；角色被拆到多进程时启动即告警 | 单机部署保持 `roles: all`；多进程请改用 `storage.type: s3`，**不要用 NFS**（§2.3） |
+
+### 2.3 本地对象存储模式（storage.type: local）
+
+不想部署 S3/MinIO 时，可以让进程把分段直接写本地目录（`storage.type: local` +
+`storage.local.dir`；环境变量 `GOLOG_STORAGE_TYPE` / `GOLOG_STORAGE_LOCAL_DIR`）。
+最小示例见 `deploy/golog.local.example.yaml`。约束：
+
+- **仅单节点**：`roles: all`（同一进程既写又读）。对象写入依赖进程内互斥 + POSIX
+  `rename` 原子替换，把角色拆到多个进程时只有“每个 key 恰好一个写进程”的共享文件系统
+  才勉强可用，启动会打 WARN；**不推荐 NFS**（rename/fsync 语义与并发锁都不可靠），
+  也不要在多个进程间共享同一个目录作为通用方案；
+- **磁盘是唯一事实来源**：`data/` 丢了这个时间段就查不到了，必须纳入备份/快照策略
+  （与 `chunk_manifest` 一起备份，否则清单里指向的文件可能不存在）；
+- 目录布局：对象在 `<dir>/data/<key>`，用户元数据在 `<dir>/meta/<key>.json`
+  （sidecar，key 已小写化），上传暂存在 `<dir>/tmp/`（启动时清理 1 小时前的残留）；
+- `chunk_manifest.s3_key` 存的是**相对 key**（如
+  `logs/<service>/dt=20250101/hh=03/<id>.glseg`，无前导 `/`），因此从本地模式迁移到
+  S3 只是把 `<dir>/data/` 下的同一批 key 原样上传；
+- `/readyz` 的对象存储检查名为 `store`（S3 与本地两种后端共用），语义仍是“一次 HEAD
+  探针”；
+- 冷层容量 = 本地磁盘容量：`retention.cold_days` 到期后由 Retention/Janitor 删除对象，
+  不需要 S3 的 Bucket 生命周期规则；磁盘水位要留出 Compactor 合并（临时 2 倍空间）
+  与暂存文件的余量。
 
 ## 3. Redis 要求
 
@@ -211,14 +238,15 @@ golog-ddl check --dsn '…' --lookahead 3 --tz Asia/Shanghai
 DBA 侧还需要：MySQL 8.0 / GoldenDB（READ-COMMITTED、`lower_case_table_names=1`、
 `max_allowed_packet=16M`、`utf8mb4/utf8mb4_bin`），连接池按 `mysql.max_open_conns`
 规划；备份 `chunk_manifest`、`app`、`app_key`、`retention_policy` 等元数据表
-（S3 是日志唯一事实来源，日表可重建）。
+（对象存储是日志唯一事实来源，日表可重建；角色用 `storage.type: local` 时同样要备份
+`storage.local.dir` 整个目录，见 §2.3）。
 
 ## 5. 健康检查、指标与告警
 
 | 端点 | 语义 |
 |---|---|
 | `GET /healthz` | 进程存活，恒 200（不触碰依赖，避免后端故障引发误杀） |
-| `GET /readyz` | 依赖就绪：`mysql`、`redis`、`s3`、`buffer` 为 critical（失败 ⇒ 503）；`day_tables` 缺表为 warning（200 + `status:"warning"`）。结果缓存 2s |
+| `GET /readyz` | 依赖就绪：`mysql`、`redis`、`store`（对象存储，S3 或本地）、`buffer` 为 critical（失败 ⇒ 503）；`day_tables` 缺表为 warning（200 + `status:"warning"`）。结果缓存 2s |
 | `GET /metrics` | Prometheus。**配置 `http.metrics_token` 后**：`/metrics` 需要 `Authorization: Bearer <metrics_token>`（否则 401）；匿名访问 `/readyz` 只返回聚合状态（`{"status":"ok\|warning\|failed"}`，不含检查明细与错误文本），带 token 才返回完整报告；`/healthz` 始终开放。未配置 token 时三者均开放（开发默认） |
 
 建议告警：
@@ -346,7 +374,7 @@ DBA 侧还需要：MySQL 8.0 / GoldenDB（READ-COMMITTED、`lower_case_table_nam
 | 日志 `hot day tables are missing; continuing` / `/readyz` 的 `day_tables` 告警 | 未来日表未建（不致命，不阻止启动；缺表期间 Indexer 对该批退避重试，位点不推进） | `golog-ddl plan … --days <lookahead+1>` 交 DBA 执行；指标 `golog_hot_missing_tables` > 0 告警 |
 | 启动失败 `sys_meta.bucket_tz is …` | `bucket_tz` 被改动 | 恢复原值；变更时区会割裂日表，属于不可逆操作 |
 | 启动失败 `allocate snowflake node id` | 1024 个节点位被占用或 Redis 不可用 | 检查残留 `golog:node:{*}` 租约与 Redis 连接 |
-| `/readyz` 503（mysql/redis/s3） | 依赖不可用 | 按检查名排查；critical 检查有 3s 超时 |
+| `/readyz` 503（mysql/redis/store） | 依赖不可用 | 按检查名排查；critical 检查有 3s 超时（`store` 是对象存储：S3 或本地目录） |
 | `/readyz` 200 但 `status:"warning"`（`day_tables`） | 缺未来日表 | 让 DBA 建表；不影响采集/查询 |
 | `429 X-Golog-Reason: quota` | 应用日配额用尽 | 调整 `app.quota_daily_bytes` 或次日恢复 |
 | `429 X-Golog-Reason: backpressure` | buffer/Redis 内存水位高，或鉴权卸载（未知 Key 洪水） | 先看 `X-Golog-Reason`: `backpressure` 且 `golog_ingest_rejected_total{reason="auth_busy"}` 上涨时是鉴权卸载（Key 洪峰/扫描，或应用用错 Key，见下一行），否则扩容消费端或 Redis；SDK 会按 `Retry-After` 退避 |
@@ -384,5 +412,6 @@ DBA 侧还需要：MySQL 8.0 / GoldenDB（READ-COMMITTED、`lower_case_table_nam
   请求延迟（≤50ms），默认关闭；
 - Query：无状态，扩容即可；冷查询并发由 `query.concurrency` 控制；
 - Compactor/Retention：单例，多副本部署时靠 Redis 租约自动选主，故障切换 ≤30s；
-- S3：分段 64MiB/5min 封存，Compactor 合并到 128~256MiB；Bucket 生命周期兜底设为
-  `cold_days + 7` 天。
+- 对象存储：分段 64MiB/5min 封存，Compactor 合并到 128~256MiB；S3 的 Bucket 生命周期
+  兜底设为 `cold_days + 7` 天；本地模式（§2.3）则由进程自己按 `cold_days` 删除，
+  并按 §2.3 预留 Compactor 合并所需的临时空间。

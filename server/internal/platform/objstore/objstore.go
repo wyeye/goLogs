@@ -3,9 +3,10 @@
 //
 // The interface is deliberately small: the Chunker puts and verifies objects,
 // Query reads single objects (mostly with range requests), GC/Retention list
-// and delete objects. Two implementations are provided:
+// and delete objects. Three implementations are provided:
 //
 //   - [S3], the production implementation backed by github.com/minio/minio-go.
+//   - [Local], a single-node implementation on the local file system.
 //   - [Memory], a thread-safe in-memory implementation for unit tests.
 package objstore
 

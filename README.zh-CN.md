@@ -14,7 +14,7 @@
 
 ## 核心特性
 
-- **极简中间件依赖**：仅需 MySQL 8.0 / GoldenDB（元数据、分段清单、热表）、Redis 7（Streams 持久缓冲、去重、配额、租约、Live Tail Pub/Sub）与 S3 兼容对象存储。
+- **极简中间件依赖**：仅需 MySQL 8.0 / GoldenDB（元数据、分段清单、热表）、Redis 7（Streams 持久缓冲、去重、配额、租约、Live Tail Pub/Sub）与 S3 兼容对象存储。单机部署可用本地目录替代对象存储（`storage.type: local`，无需 S3；约束见 [docs/operations.md](docs/operations.md) §2.3）。
 - **冷热分层存储（`glseg v2`）**：
   - **全量事实来源（S3 冷层）**：所有日志与 Span 以不可变列式 `.glseg` v2 分段存储，采用列组独立 zstd 压缩、块级词元倒排索引、Bloom 过滤、谓词下推、延迟物化以及 SLRU 块缓存与分层页脚缓存（默认保留 180 天）。
   - **秒级热检索（MySQL / GoldenDB 热层）**：`WARN+` 日志与采样/错误 Span 写入按天分表（`log_hot_YYYYMMDD`、`span_hot_YYYYMMDD`），实现秒级可查（默认保留 15 天）。
