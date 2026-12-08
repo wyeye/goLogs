@@ -45,6 +45,9 @@ import (
 	retentionapp "github.com/wyeye/goLogs/server/internal/retention/application"
 	retentionmysql "github.com/wyeye/goLogs/server/internal/retention/infrastructure/mysql"
 	retentionhttp "github.com/wyeye/goLogs/server/internal/retention/interfaces/http"
+	storageusage "github.com/wyeye/goLogs/server/internal/storageusage/application"
+	storageusageinfra "github.com/wyeye/goLogs/server/internal/storageusage/infrastructure"
+	storageusagehttp "github.com/wyeye/goLogs/server/internal/storageusage/interfaces/http"
 	tracingcold "github.com/wyeye/goLogs/server/internal/tracing/infrastructure/cold"
 	"github.com/wyeye/goLogs/server/internal/tracing/infrastructure/hotspan"
 	"github.com/wyeye/goLogs/server/migrations"
@@ -1071,6 +1074,9 @@ func (a *App) buildHTTP() error {
 			return fmt.Errorf("golog-server: retention http: %w", err)
 		}
 		h.Routes(consoleMux)
+		if err := a.registerStorageUsage(consoleMux); err != nil {
+			return err
+		}
 		if a.opts.Dev {
 			a.registerDevRoutes(consoleMux)
 		}
@@ -1108,6 +1114,46 @@ func (a *App) buildHTTP() error {
 	)
 	a.log.Info("http routes assembled",
 		"roles", a.cfg.Roles.String(), "ui_embedded", true)
+	return nil
+}
+
+// registerStorageUsage mounts GET /api/v1/storage/usage: database and object
+// store footprint per application and service. The segment section needs the
+// manifest, which only nodes that have an object store load; without it the
+// endpoint still reports the database.
+func (a *App) registerStorageUsage(mux *http.ServeMux) error {
+	if a.d.serviceRepo == nil {
+		return nil
+	}
+	database, err := storageusageinfra.NewDatabase(a.db)
+	if err != nil {
+		return fmt.Errorf("golog-server: storage usage database: %w", err)
+	}
+	cfg := storageusage.Config{
+		Database: database,
+		Catalog: storageusageinfra.Catalog{
+			AppSource:     a.d.accessSvc,
+			ServiceSource: a.d.serviceRepo,
+		},
+		StoreType: config.StorageTypeS3,
+		Logger:    a.log,
+	}
+	if a.d.manifest != nil {
+		cfg.Segments = a.d.manifest
+	}
+	if a.cfg.Storage.IsLocal() {
+		cfg.StoreType = storageusage.StoreLocal
+		cfg.Disk = storageusageinfra.DiskOf(a.cfg.Storage.Local.Dir)
+	}
+	svc, err := storageusage.New(cfg)
+	if err != nil {
+		return fmt.Errorf("golog-server: storage usage: %w", err)
+	}
+	h, err := storageusagehttp.New(svc, a.log)
+	if err != nil {
+		return fmt.Errorf("golog-server: storage usage http: %w", err)
+	}
+	h.Routes(mux)
 	return nil
 }
 

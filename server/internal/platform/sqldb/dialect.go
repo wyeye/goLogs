@@ -105,6 +105,12 @@ type Dialect interface {
 	// ListTablesSQL lists the tables of the current database (MySQL) or schema
 	// (PostgreSQL) as one table_name column, in name order.
 	ListTablesSQL() string
+	// TableSizesSQL lists the tables of the current database/schema with their
+	// storage footprint as the columns (table_name, row_estimate, data_bytes,
+	// index_bytes), in name order. Row counts and sizes are the engine's
+	// statistics (InnoDB information_schema / pg_class), i.e. estimates that may
+	// lag behind the data; they are not exact counts.
+	TableSizesSQL() string
 	// AddIndexSQL renders the DDL that creates the secondary index name over
 	// cols of table. Callers check IndexExistsSQL first.
 	AddIndexSQL(table, name string, cols []string) string
@@ -253,6 +259,14 @@ WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?`
 // ListTablesSQL implements Dialect.
 func (mysqlFamily) ListTablesSQL() string {
 	return `SELECT table_name FROM information_schema.tables
+WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' ORDER BY table_name`
+}
+
+// TableSizesSQL implements Dialect. COALESCE keeps tables without statistics
+// (views of other engines, GoldenDB proxies) at 0 instead of NULL.
+func (mysqlFamily) TableSizesSQL() string {
+	return `SELECT table_name, COALESCE(table_rows, 0), COALESCE(data_length, 0), COALESCE(index_length, 0)
+FROM information_schema.tables
 WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE' ORDER BY table_name`
 }
 

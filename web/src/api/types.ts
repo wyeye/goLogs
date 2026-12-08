@@ -374,3 +374,96 @@ export interface SystemInfo {
   query?: { seal_lag_seconds?: number };
   chunker?: { segment_max_age_seconds?: number };
 }
+
+/** GET /api/v1/storage/usage (docs/api.md §6.5). All sizes are bytes. */
+export interface StorageTotals {
+  database_bytes: number;
+  object_store_bytes: number;
+  total_bytes: number;
+}
+
+export interface StorageCategory {
+  tables: number;
+  rows: number;
+  total_bytes: number;
+}
+
+export interface StorageTable {
+  name: string;
+  kind: 'hot_log' | 'hot_span' | 'meta';
+  rows: number;
+  data_bytes: number;
+  index_bytes: number;
+  total_bytes: number;
+}
+
+export interface StorageDatabase {
+  available: boolean;
+  dialect: string;
+  error?: string;
+  total_bytes: number;
+  data_bytes: number;
+  index_bytes: number;
+  hot_logs: StorageCategory;
+  hot_spans: StorageCategory;
+  meta: StorageCategory;
+  tables: StorageTable[];
+}
+
+export interface StorageKind {
+  stored_bytes: number;
+  raw_bytes: number;
+  segments: number;
+  rows: number;
+}
+
+export interface StorageObjectStore {
+  available: boolean;
+  type: 's3' | 'local';
+  error?: string;
+  stored_bytes: number;
+  raw_bytes: number;
+  segments: number;
+  rows: number;
+  pending_delete_bytes: number;
+  pending_delete_segments: number;
+  logs: StorageKind;
+  spans: StorageKind;
+  disk?: { total_bytes: number; free_bytes: number };
+}
+
+export interface StorageServiceUsage {
+  service: string;
+  object_bytes: number;
+  object_raw_bytes: number;
+  object_segments: number;
+  object_rows: number;
+  pending_delete_bytes: number;
+  db_bytes: number;
+  db_rows: number;
+  total_bytes: number;
+  /** > 1: the name is registered under several applications. */
+  shared_by_apps?: number;
+}
+
+export interface StorageAppUsage {
+  /** Empty for the unattributed bucket. */
+  app_id: string;
+  name: string;
+  object_bytes: number;
+  pending_delete_bytes: number;
+  object_segments: number;
+  db_bytes: number;
+  total_bytes: number;
+  services: StorageServiceUsage[];
+}
+
+export interface StorageUsageResponse {
+  generated_us: number;
+  totals: StorageTotals;
+  database: StorageDatabase;
+  object_store: StorageObjectStore;
+  apps: StorageAppUsage[];
+  unattributed: StorageAppUsage;
+  warnings: string[];
+}

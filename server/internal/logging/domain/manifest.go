@@ -217,6 +217,33 @@ type CommittedSinceLister interface {
 	ListCommittedSince(ctx context.Context, kind SegmentKind, afterUpdatedUS int64, limit int) ([]ChunkManifest, error)
 }
 
+// SegmentUsage is the object-store footprint of one (kind, service, state)
+// group of the manifest (the storage usage page, docs/api.md §6.5).
+type SegmentUsage struct {
+	Kind    SegmentKind
+	Service string
+	// State is ChunkCommitted (live data) or ChunkCompacted (superseded, the
+	// object stays until the Janitor's grace period is over).
+	State ChunkState
+	// Segments is the number of manifest rows of the group.
+	Segments int64
+	// Rows is the number of log records / spans.
+	Rows int64
+	// RawBytes is the uncompressed size, StoredBytes the object size.
+	RawBytes    int64
+	StoredBytes int64
+}
+
+// SegmentUsageLister is the optional aggregate listing behind the storage usage
+// page. It is a separate interface (not part of ChunkManifestRepository) so
+// existing test doubles stay valid; the sqldb repository implements it.
+type SegmentUsageLister interface {
+	// SumSegmentUsage returns one row per (kind, service, state) for the
+	// COMMITTED and COMPACTED segments, i.e. every state whose object may still
+	// exist in the object store. EXPIRED rows are already (being) deleted.
+	SumSegmentUsage(ctx context.Context) ([]SegmentUsage, error)
+}
+
 // ChunkManifestRepository persists the segment manifest. It must live on a single
 // table/shard so CommitCompaction is atomic.
 type ChunkManifestRepository interface {

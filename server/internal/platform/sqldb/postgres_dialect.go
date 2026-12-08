@@ -151,6 +151,15 @@ func (Postgres) ListTablesSQL() string {
 WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' ORDER BY table_name`
 }
 
+// TableSizesSQL implements Dialect. pg_table_size includes TOAST and the
+// free-space/visibility maps; indexes are reported separately.
+func (Postgres) TableSizesSQL() string {
+	return `SELECT c.relname::text, GREATEST(c.reltuples, 0)::bigint,
+       pg_table_size(c.oid)::bigint, pg_indexes_size(c.oid)::bigint
+FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p') ORDER BY c.relname`
+}
+
 // AddIndexSQL implements Dialect. PostgreSQL has "CREATE INDEX IF NOT EXISTS",
 // but the caller has already checked IndexExistsSQL.
 func (d Postgres) AddIndexSQL(table, name string, cols []string) string {

@@ -1292,6 +1292,88 @@ function systemInfo(data) {
   };
 }
 
+/**
+ * GET /api/v1/storage/usage: deterministic numbers derived from the dataset's
+ * hourly usage (compressed ~1:9 in the object store, hot tables hold ~4%).
+ */
+function storageUsage(data) {
+  const ownerOf = new Map();
+  for (const [appId, names] of data.appServices) for (const n of names) ownerOf.set(n, appId);
+  const services = SERVICES.map((name) => {
+    const raw = (data.usageByService.get(name) ?? []).reduce((acc, row) => acc + row.bytes, 0);
+    const objectBytes = Math.round(raw / 9);
+    const dbBytes = Math.round(raw * 0.04);
+    return {
+      service: name,
+      object_bytes: objectBytes,
+      object_raw_bytes: raw,
+      object_segments: Math.max(1, Math.round(objectBytes / (48 * 1024 ** 2))),
+      object_rows: Math.round(raw / 700),
+      pending_delete_bytes: Math.round(objectBytes * 0.02),
+      db_bytes: dbBytes,
+      db_rows: Math.round(dbBytes / 420),
+      total_bytes: objectBytes + Math.round(objectBytes * 0.02) + dbBytes,
+    };
+  });
+  const group = (appId, name, list) => ({
+    app_id: appId,
+    name,
+    object_bytes: list.reduce((a, x) => a + x.object_bytes, 0),
+    pending_delete_bytes: list.reduce((a, x) => a + x.pending_delete_bytes, 0),
+    object_segments: list.reduce((a, x) => a + x.object_segments, 0),
+    db_bytes: list.reduce((a, x) => a + x.db_bytes, 0),
+    total_bytes: list.reduce((a, x) => a + x.total_bytes, 0),
+    services: [...list].sort((a, b) => b.total_bytes - a.total_bytes),
+  });
+  const apps = data.apps
+    .map((app) => group(app.id, app.name, services.filter((x) => ownerOf.get(x.service) === app.id)))
+    .sort((a, b) => b.total_bytes - a.total_bytes);
+  const unattributed = group('', '', services.filter((x) => !ownerOf.has(x.service)));
+  const sum = (key) => services.reduce((a, x) => a + x[key], 0);
+  const hotLogBytes = Math.round(sum('db_bytes') * 0.93);
+  const hotSpanBytes = sum('db_bytes') - hotLogBytes;
+  const metaBytes = 6 * 1024 ** 2;
+  const dbTotal = hotLogBytes + hotSpanBytes + metaBytes;
+  const stored = sum('object_bytes');
+  return {
+    generated_us: Date.now() * 1000,
+    totals: {
+      database_bytes: dbTotal,
+      object_store_bytes: stored + sum('pending_delete_bytes'),
+      total_bytes: dbTotal + stored + sum('pending_delete_bytes'),
+    },
+    database: {
+      available: true,
+      dialect: 'mysql',
+      total_bytes: dbTotal,
+      data_bytes: Math.round(dbTotal * 0.7),
+      index_bytes: dbTotal - Math.round(dbTotal * 0.7),
+      hot_logs: { tables: 15, rows: Math.round(hotLogBytes / 420), total_bytes: hotLogBytes },
+      hot_spans: { tables: 15, rows: Math.round(hotSpanBytes / 300), total_bytes: hotSpanBytes },
+      meta: { tables: 9, rows: 4200, total_bytes: metaBytes },
+      tables: [
+        { name: 'log_hot_20250101', kind: 'hot_log', rows: 120000, data_bytes: Math.round(hotLogBytes / 15 * 0.7), index_bytes: Math.round(hotLogBytes / 15 * 0.3), total_bytes: Math.round(hotLogBytes / 15) },
+        { name: 'chunk_manifest', kind: 'meta', rows: 3000, data_bytes: 3 * 1024 ** 2, index_bytes: 2 * 1024 ** 2, total_bytes: 5 * 1024 ** 2 },
+      ],
+    },
+    object_store: {
+      available: true,
+      type: 's3',
+      stored_bytes: stored,
+      raw_bytes: sum('object_raw_bytes'),
+      segments: sum('object_segments'),
+      rows: sum('object_rows'),
+      pending_delete_bytes: sum('pending_delete_bytes'),
+      pending_delete_segments: 3,
+      logs: { stored_bytes: Math.round(stored * 0.9), raw_bytes: Math.round(sum('object_raw_bytes') * 0.9), segments: 1, rows: 1 },
+      spans: { stored_bytes: stored - Math.round(stored * 0.9), raw_bytes: sum('object_raw_bytes') - Math.round(sum('object_raw_bytes') * 0.9), segments: 1, rows: 1 },
+    },
+    apps,
+    unattributed,
+    warnings: [],
+  };
+}
+
 async function route(req, res, url, data) {
   const path = url.pathname;
   if (path === '/api/v1/healthz' || path === '/api/v1/readyz') {
@@ -1299,6 +1381,9 @@ async function route(req, res, url, data) {
   }
   if (path === '/api/v1/system/info' && req.method === 'GET') {
     return json(res, 200, systemInfo(data));
+  }
+  if (path === '/api/v1/storage/usage' && req.method === 'GET') {
+    return json(res, 200, storageUsage(data));
   }
   if (path === '/api/v1/metrics') {
     return text(res, 200, '# mock metrics\nmock_up 1\n', 'text/plain; version=0.0.4');

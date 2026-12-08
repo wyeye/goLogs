@@ -5,6 +5,7 @@ import { LiveTailPage } from '../pages/LiveTailPage';
 import { TracesPage } from '../pages/TracesPage';
 import { TraceDetailPage } from '../pages/TraceDetailPage';
 import { ServicesPage } from '../pages/ServicesPage';
+import { StoragePage } from '../pages/StoragePage';
 import { AdminPage } from '../pages/AdminPage';
 import { LogContextDrawer } from '../pages/LogContextDrawer';
 import { NotFoundPage } from '../pages/NotFoundPage';
@@ -31,6 +32,7 @@ export const appRoutes: RouteObject[] = [
       { path: 'traces', element: <TracesPage /> },
       { path: 'traces/:traceId', element: <TraceDetailPage /> },
       { path: 'services', element: <ServicesPage /> },
+      { path: 'storage', element: <StoragePage /> },
       { path: 'admin', element: <AdminPage /> },
       { path: '*', element: <NotFoundPage /> },
     ],

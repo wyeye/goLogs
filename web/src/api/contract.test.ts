@@ -21,6 +21,7 @@ import type {
   SamplingRulesResponse,
   ServiceListResponse,
   StatsOverviewResponse,
+  StorageUsageResponse,
   SystemInfo,
   TraceDetail,
   TraceListResponse,
@@ -147,6 +148,29 @@ describe('auth + health', () => {
     expect(typeof info.chunker?.segment_max_age_seconds).toBe('number');
 
     const anonymous = await call('/system/info', {}, false);
+    expect(anonymous.status).toBe(401);
+  });
+
+  it('serves storage usage with consistent totals per application and service', async () => {
+    const usage = await ok<StorageUsageResponse>('/storage/usage');
+    expect(usage.totals.total_bytes).toBe(
+      usage.totals.database_bytes + usage.totals.object_store_bytes,
+    );
+    expect(['s3', 'local']).toContain(usage.object_store.type);
+    expect(usage.database.total_bytes).toBe(
+      usage.database.hot_logs.total_bytes +
+        usage.database.hot_spans.total_bytes +
+        usage.database.meta.total_bytes,
+    );
+    expect(usage.apps.length).toBeGreaterThan(0);
+    for (const app of [...usage.apps, usage.unattributed]) {
+      expect(app.total_bytes).toBe(app.services.reduce((acc, svc) => acc + svc.total_bytes, 0));
+      expect(app.object_bytes).toBe(app.services.reduce((acc, svc) => acc + svc.object_bytes, 0));
+    }
+    const sorted = usage.apps.map((app) => app.total_bytes);
+    expect(sorted).toEqual([...sorted].sort((a, b) => b - a));
+
+    const anonymous = await call('/storage/usage', {}, false);
     expect(anonymous.status).toBe(401);
   });
 

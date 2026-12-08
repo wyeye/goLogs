@@ -733,6 +733,43 @@ func (r *ManifestRepository) ListCommittedSince(ctx context.Context, kind domain
 	return r.queryList(ctx, query, args, "list committed since")
 }
 
+// SumSegmentUsage implements domain.SegmentUsageLister: one aggregate row per
+// (kind, service, state) of the COMMITTED and COMPACTED segments. The GROUP BY
+// follows idx_scan(kind, service, state, ...), so it never needs a filesort of
+// the table; the manifest holds a few thousand rows per day.
+func (r *ManifestRepository) SumSegmentUsage(ctx context.Context) ([]domain.SegmentUsage, error) {
+	if err := r.check(); err != nil {
+		return nil, err
+	}
+	query := "SELECT kind, service, state, COUNT(*), COALESCE(SUM(row_count), 0)," +
+		" COALESCE(SUM(raw_bytes), 0), COALESCE(SUM(stored_bytes), 0) FROM " + r.quotedTable +
+		" WHERE state IN (?, ?) GROUP BY kind, service, state"
+	rows, err := r.db.QueryContext(ctx, query, int64(domain.ChunkCommitted), int64(domain.ChunkCompacted))
+	if err != nil {
+		return nil, fmt.Errorf("manifest: sum segment usage: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []domain.SegmentUsage
+	for rows.Next() {
+		var (
+			u     domain.SegmentUsage
+			kind  int64
+			state int64
+		)
+		if err := rows.Scan(&kind, &u.Service, &state, &u.Segments, &u.Rows, &u.RawBytes, &u.StoredBytes); err != nil {
+			return nil, fmt.Errorf("manifest: scan segment usage: %w", err)
+		}
+		u.Kind, u.State = domain.SegmentKind(kind), domain.ChunkState(state)
+		out = append(out, u)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("manifest: sum segment usage: %w", err)
+	}
+	return out, nil
+}
+
+var _ domain.SegmentUsageLister = (*ManifestRepository)(nil)
+
 // withLimit appends "LIMIT ?" when limit > 0 (limit <= 0 means "no limit").
 func withLimit(query string, args []any, limit int) (string, []any) {
 	if limit <= 0 {

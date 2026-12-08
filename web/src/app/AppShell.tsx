@@ -13,6 +13,7 @@ const NAV_ITEMS: { to: string; label: string; icon: string; end?: boolean }[] = 
   { to: '/logs/live', label: 'Live tail', icon: '▷' },
   { to: '/traces', label: 'Traces', icon: '⤳' },
   { to: '/services', label: 'Services', icon: '▤' },
+  { to: '/storage', label: 'Storage', icon: '◫' },
   { to: '/admin', label: 'Admin', icon: '⚙' },
 ];
 

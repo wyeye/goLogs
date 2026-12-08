@@ -30,6 +30,7 @@ import type {
   ServiceListResponse,
   SpanStatus,
   StatsOverviewResponse,
+  StorageUsageResponse,
   SystemInfo,
   TraceDetail,
   TraceListResponse,
@@ -419,3 +420,26 @@ export function useSaveRetentionPolicies() {
 }
 
 export type { ApiKey };
+
+/**
+ * Storage usage of the database and the object store per application/service.
+ * The server caches the report for a minute; useRefreshStorageUsage asks for a
+ * recomputation (also rate limited server side).
+ */
+export function useStorageUsage() {
+  return useQuery({
+    queryKey: ['storage-usage'],
+    queryFn: ({ signal }) => apiRequest<StorageUsageResponse>('/storage/usage', { signal }),
+    staleTime: MINUTE,
+    retry: false,
+  });
+}
+
+export function useRefreshStorageUsage() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      apiRequest<StorageUsageResponse>('/storage/usage', { params: { refresh: 'true' } }),
+    onSuccess: (fresh) => queryClient.setQueryData(['storage-usage'], fresh),
+  });
+}

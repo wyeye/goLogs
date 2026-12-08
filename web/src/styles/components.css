@@ -1970,3 +1970,73 @@
     padding: 10px;
   }
 }
+
+/* ---- storage usage ------------------------------------------------------ */
+
+.usage-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+.usage-tile-title {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.usage-tile-value {
+  font-size: 26px;
+  font-weight: 700;
+  margin-top: 4px;
+}
+.usage-tile-hint {
+  margin: 2px 0 0;
+}
+.usage-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+.usage-card-total {
+  font-size: 20px;
+}
+.usage-table th[scope='row'] {
+  text-align: left;
+  font-weight: 500;
+}
+.usage-num {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.usage-bar-cell {
+  min-width: 120px;
+  width: 22%;
+}
+.usage-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  overflow: hidden;
+}
+.usage-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: 999px;
+}
+.usage-indent {
+  padding-left: 28px;
+}
+.usage-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px 16px;
+  margin: 12px 0;
+}
+.usage-facts dt {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.usage-facts dd {
+  margin: 0;
+}

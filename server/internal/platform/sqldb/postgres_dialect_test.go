@@ -123,6 +123,11 @@ func TestCatalogSQL(t *testing.T) {
 	require.Contains(t, mysql.ListTablesSQL(), "information_schema.tables")
 	require.Contains(t, mysql.ListTablesSQL(), "DATABASE()")
 
+	require.Contains(t, mysql.TableSizesSQL(), "data_length")
+	require.Contains(t, mysql.TableSizesSQL(), "DATABASE()")
+	require.Contains(t, pg.TableSizesSQL(), "pg_table_size")
+	require.Contains(t, pg.TableSizesSQL(), "current_schema()")
+
 	require.Contains(t, pg.ColumnExistsSQL(), "information_schema.columns")
 	require.Contains(t, pg.ColumnExistsSQL(), "current_schema()")
 	require.Contains(t, pg.IndexExistsSQL(), "pg_indexes")
@@ -134,6 +139,7 @@ func TestCatalogSQL(t *testing.T) {
 		require.Equal(t, 2, countPlaceholders(d.ColumnExistsSQL()), d.Name())
 		require.Equal(t, 2, countPlaceholders(d.IndexExistsSQL()), d.Name())
 		require.Equal(t, 0, countPlaceholders(d.ListTablesSQL()), d.Name())
+		require.Equal(t, 0, countPlaceholders(d.TableSizesSQL()), d.Name())
 	}
 }
 
