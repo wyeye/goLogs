@@ -212,3 +212,36 @@ func TestContentType(t *testing.T) {
 		require.Equal(t, want, contentType(name), name)
 	}
 }
+
+func TestAssetBase(t *testing.T) {
+	handler := func(index string) *Handler {
+		t.Helper()
+		h, err := NewHandler(Config{FS: fstest.MapFS{
+			"index.html":    &fstest.MapFile{Data: []byte(index)},
+			"assets/app.js": &fstest.MapFile{Data: []byte("x")},
+		}})
+		require.NoError(t, err)
+		return h
+	}
+
+	root, ok := handler(`<script type="module" crossorigin src="/assets/index-abc.js"></script>`).AssetBase()
+	require.True(t, ok)
+	require.Empty(t, root, "a root build reports the empty prefix")
+
+	sub, ok := handler(`<script type="module" crossorigin src="/gologs/assets/index-abc.js"></script>`).AssetBase()
+	require.True(t, ok)
+	require.Equal(t, "/gologs", sub)
+
+	// Nested prefixes and stylesheet-only builds are found too.
+	nested, ok := handler(`<link rel="stylesheet" href="/logs/gologs/assets/index.css">`).AssetBase()
+	require.True(t, ok)
+	require.Equal(t, "/logs/gologs", nested)
+
+	// An asset on another host says nothing about this server's prefix.
+	_, ok = handler(`<script src="https://cdn.example.com/assets/app.js"></script>`).AssetBase()
+	require.False(t, ok)
+
+	// No asset reference at all (e.g. the placeholder page).
+	_, ok = handler(`<html><body>golog</body></html>`).AssetBase()
+	require.False(t, ok)
+}

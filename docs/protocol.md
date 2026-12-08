@@ -15,6 +15,10 @@
 | 幂等提示 | `X-Golog-Batch-Id: <batch_id>`（与 body 中 `batch_id` 一致） |
 | 协议版本 | body 中 `v: 1`；不兼容变更升 `v`，Collector 可同时支持多个版本 |
 
+> 部署在子路径下时（`http.base_path`），端点路径与 SDK 的 `endpoint` 都带该前缀，例如
+> `https://xxx/gologs/api/v1/ingest/logs`（SDK 配 `endpoint: https://xxx/gologs`）。
+> 见 [operations.md](operations.md) §2.4。
+
 ### 1.1 大小限制
 
 | 项 | 上限 | 超限行为 |

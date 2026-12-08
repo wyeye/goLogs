@@ -5,6 +5,9 @@ JDK8  ?= /usr/lib/jvm/java-8-openjdk-amd64
 # Server build metadata (the Dockerfile passes its own VERSION).
 VERSION ?= dev
 LDFLAGS := -X main.version=$(VERSION)
+# URL prefix the embedded Web UI is built for; it must match http.base_path of
+# the server (docs/operations.md §2.4), e.g. `make web-embed GOLOG_WEB_BASE=/gologs/`.
+GOLOG_WEB_BASE ?= /
 
 # Every Go module of the repository (the Python virtualenv and node_modules may
 # contain vendored modules with their own go.mod, hence the exclusions). Evaluated
@@ -65,10 +68,10 @@ web:
 	cd web && npm ci && npm run build && npm test -- --run
 # Build the React UI into the directory embedded by server/web/embed.go.
 web-embed:
-	cd web && npm ci && GOLOG_WEB_OUTDIR=../server/web/dist npm run build
+	cd web && npm ci && GOLOG_WEB_OUTDIR=../server/web/dist GOLOG_WEB_BASE=$(GOLOG_WEB_BASE) npm run build
 # Build the runtime container (multi-stage: node build + static Go binary).
 docker-image:
-	docker build -f deploy/Dockerfile --build-arg VERSION=$(VERSION) --build-arg GOPROXY=$(shell go env GOPROXY) -t golog-server:$(VERSION) .
+	docker build -f deploy/Dockerfile --build-arg VERSION=$(VERSION) --build-arg GOPROXY=$(shell go env GOPROXY) --build-arg GOLOG_WEB_BASE=$(GOLOG_WEB_BASE) -t golog-server:$(VERSION) .
 # Run an all-in-one development server against the docker-compose dev infra.
 run-dev: build-server
 	./bin/golog-server --config deploy/golog.example.yaml --roles all --auto-migrate

@@ -15,7 +15,7 @@
 
 | 项 | 值 |
 |---|---|
-| 路径 | `POST /mcp`（其他方法 405，响应带 `Allow: POST`） |
+| 路径 | `POST /mcp`（其他方法 405，响应带 `Allow: POST`）。配置 `http.base_path` 时为 `<base_path>/mcp`，如 `/gologs/mcp`（[operations.md](operations.md) §2.4） |
 | 鉴权 | `Authorization: Bearer <query.mcp.tokens[].token>`（缺失/错误 401 `UNAUTHORIZED`） |
 | 会话 | 无（不返回也不校验 `Mcp-Session-Id`） |
 | Content-Type | `application/json`（不支持 `text/event-stream`） |

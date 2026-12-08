@@ -485,3 +485,18 @@ def test_dropped_marker_survives_full_field_set(logger, make_client, post_hook):
     fields = _logs(post_hook)[0]["fields"]
     assert fields.get("dropped") == 2
     assert len(fields) <= golog.MAX_FIELDS
+
+
+def test_endpoint_path_prefix_is_kept(logger, make_client, collector):
+    """A Collector mounted under a URL prefix (http.base_path) keeps it.
+
+    The endpoint path is part of the base URL, so the SDK must post to
+    <prefix>/api/v1/ingest/logs instead of dropping it.
+    """
+    client = make_client(endpoint=collector.endpoint + "/gologs")
+    _handler_for(logger, client)
+    logger.info("prefixed")
+    assert client.flush(2.0)
+    requests = collector.wait_requests(1)
+    assert requests, "no request reached the fake collector"
+    assert requests[0].path == "/gologs/api/v1/ingest/logs"

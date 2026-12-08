@@ -76,9 +76,17 @@ func (s errStore) Head(context.Context, string) (objstore.ObjectInfo, error) {
 // newOpsApp builds the operational HTTP surface of a collector-only process.
 func newOpsApp(t *testing.T, token string) *App {
 	t.Helper()
+	return newOpsAppWith(t, func(cfg *config.Config) { cfg.HTTP.MetricsToken = token })
+}
+
+// newOpsAppWith builds the same surface with the given configuration tweaks.
+func newOpsAppWith(t *testing.T, tweak func(*config.Config)) *App {
+	t.Helper()
 	cfg := config.Default()
 	cfg.Roles = config.Roles{config.RoleCollector}
-	cfg.HTTP.MetricsToken = token
+	if tweak != nil {
+		tweak(&cfg)
+	}
 	app := &App{
 		cfg:   &cfg,
 		opts:  Options{},

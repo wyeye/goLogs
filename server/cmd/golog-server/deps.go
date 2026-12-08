@@ -1097,23 +1097,37 @@ func (a *App) buildHTTP() error {
 		a.log.Info("mcp endpoint mounted", "path", querymcp.Path, "tokens", len(a.cfg.Query.MCP.Tokens))
 	}
 
+	// http.base_path mounts the whole surface (API, UI, operational endpoints,
+	// MCP) under one prefix, e.g. https://host/gologs/ (docs/operations.md
+	// §2.4). The wrapper strips the prefix before any route or middleware below
+	// it runs, so nothing else needs to know about it.
+	base := config.NormalizeBasePath(a.cfg.HTTP.BasePath)
+
 	ui, err := web.NewHandler(web.Config{})
 	if err != nil {
 		return fmt.Errorf("golog-server: web ui: %w", err)
 	}
 	root.Handle("/", ui)
 
+	// The console's asset URLs are absolute, so the embedded UI has to be built
+	// for the prefix the server mounts it under. A mismatch is not fatal (the
+	// API keeps working) but the console would load no assets, so say it loudly.
+	if built, ok := ui.AssetBase(); ok && built != base {
+		a.log.Warn("the embedded Web UI was built for a different URL prefix: rebuild it with GOLOG_WEB_BASE=<http.base_path>/ or the console will load no assets",
+			"http_base_path", base, "ui_asset_base", built)
+	}
+
 	// RequestID is outermost so every log line and error response can be
 	// correlated; RequestLog wraps Recover so a recovered panic is logged with
 	// its final 500 status.
-	a.handler = httpx.Chain(root,
+	a.handler = httpx.Chain(mountBasePath(base, root),
 		httpx.RequestID(),
 		httpx.RequestLog(a.log),
 		httpx.Recover(a.log),
 		httpx.SecurityHeaders(),
 	)
 	a.log.Info("http routes assembled",
-		"roles", a.cfg.Roles.String(), "ui_embedded", true)
+		"roles", a.cfg.Roles.String(), "ui_embedded", true, "base_path", base)
 	return nil
 }
 

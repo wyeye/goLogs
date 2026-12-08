@@ -212,6 +212,14 @@ type Node struct {
 type HTTP struct {
 	// Listen is the listen address, e.g. ":8080" or "127.0.0.1:0".
 	Listen string `yaml:"listen"`
+	// BasePath mounts the whole HTTP surface (console API, Web UI, /healthz,
+	// /readyz, /metrics, /mcp and the Collector) under one URL prefix, e.g.
+	// "/gologs" for https://host/gologs/ (docs/operations.md §2.4). Empty or
+	// "/" (default) serves everything from the root. The prefix is stripped
+	// inside the process, so a reverse proxy must forward it unchanged instead
+	// of stripping it. The Web UI has to be built with the same prefix
+	// (GOLOG_WEB_BASE) because its asset and API URLs are absolute.
+	BasePath string `yaml:"base_path"`
 	// ReadHeaderTimeout bounds reading the request headers.
 	ReadHeaderTimeout Duration `yaml:"read_header_timeout"`
 	// ReadTimeout bounds reading a whole request.
@@ -1211,6 +1219,7 @@ func (c *Config) normalize() error {
 		c.HTTP.ConsoleTokens = append(c.HTTP.ConsoleTokens, tokens...)
 	}
 	c.HTTP.ConsoleTokens = normalizeTokens(c.HTTP.ConsoleTokens)
+	c.HTTP.BasePath = NormalizeBasePath(c.HTTP.BasePath)
 	if err := c.normalizeMCP(); err != nil {
 		return err
 	}

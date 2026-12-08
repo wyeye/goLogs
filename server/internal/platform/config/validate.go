@@ -124,6 +124,12 @@ func (c *Config) Validate() error {
 		c.HTTP.WriteTimeout.D() < 0 || c.HTTP.IdleTimeout.D() < 0 || c.HTTP.ShutdownTimeout.D() < 0 {
 		add("http: timeouts must not be negative")
 	}
+	// base_path must be a plain path prefix; the HTTP layer mounts everything
+	// below it, so a wildcard, a trailing slash or a ".." segment would break
+	// the routing (NormalizeBasePath has already canonicalized the value).
+	if base := NormalizeBasePath(c.HTTP.BasePath); base != "" && !validBasePath(base) {
+		add("http.base_path: %q is not a plain URL path prefix (want e.g. \"/gologs\" or \"/logs/gologs\", no trailing slash, no \".\"/\"..\" segments)", c.HTTP.BasePath)
+	}
 	if t := strings.TrimSpace(c.HTTP.MetricsToken); t != "" && len(t) < 16 {
 		add("http.metrics_token: must be at least 16 characters when set (or leave it empty to keep /metrics open)")
 	}

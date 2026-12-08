@@ -28,6 +28,11 @@ http:
   # Listen address of the single HTTP server (API, UI, /healthz, /readyz,
   # /metrics). Use ":8080" behind a load balancer.
   listen: ":8080"
+  # URL prefix the whole HTTP surface is mounted under, e.g. "/gologs" for
+  # https://host/gologs/ (docs/operations.md §2.4). Empty or "/" = the root.
+  # The reverse proxy must forward the prefix unchanged (no rewrite), and the
+  # Web UI must be built with the same prefix (GOLOG_WEB_BASE=/gologs/).
+  base_path: ""
   read_header_timeout: 10s
   # read_timeout bounds reading a request body. The Collector rejects bodies
   # above ingest.limits.max_compressed_bytes anyway.

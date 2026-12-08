@@ -50,6 +50,9 @@ const (
 	EnvLogLevel = "GOLOG_LOG_LEVEL"
 	// EnvHTTPListen overrides http.listen.
 	EnvHTTPListen = "GOLOG_HTTP_LISTEN"
+	// EnvHTTPBasePath overrides http.base_path (the URL prefix the whole HTTP
+	// surface is mounted under, e.g. "/gologs").
+	EnvHTTPBasePath = "GOLOG_HTTP_BASE_PATH"
 	// EnvHTTPMetricsToken protects /metrics and the detailed /readyz.
 	EnvHTTPMetricsToken = "GOLOG_HTTP_METRICS_TOKEN"
 	// EnvBucketTZ overrides bucket_tz.
@@ -156,6 +159,7 @@ var envOverrides = []envOverride{
 	{EnvNodeID, stringSetter(func(c *Config) *string { return &c.Node.ID })},
 	{EnvLogLevel, stringSetter(func(c *Config) *string { return &c.Logging.Level })},
 	{EnvHTTPListen, stringSetter(func(c *Config) *string { return &c.HTTP.Listen })},
+	{EnvHTTPBasePath, stringSetter(func(c *Config) *string { return &c.HTTP.BasePath })},
 	{EnvHTTPMetricsToken, stringSetter(func(c *Config) *string { return &c.HTTP.MetricsToken })},
 	{EnvBucketTZ, stringSetter(func(c *Config) *string { return &c.BucketTZ })},
 	{EnvChunkerDeadLetterPrefix, stringSetter(func(c *Config) *string { return &c.Chunker.DeadLetterPrefix })},

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ApiError,
   apiRequest,
+  apiUrl,
   buildQueryString,
   onUnauthorized,
   setAuthToken,
@@ -9,6 +10,7 @@ import {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   setAuthToken(null);
   onUnauthorized(null);
 });
@@ -33,6 +35,24 @@ describe('buildQueryString', () => {
 
   it('returns an empty string for no params', () => {
     expect(buildQueryString(undefined)).toBe('');
+  });
+});
+
+describe('apiUrl', () => {
+  it('defaults to the root API when the UI is served from /', () => {
+    expect(apiUrl('/logs')).toBe('/api/v1/logs');
+    expect(apiUrl('logs', { limit: 5 })).toBe('/api/v1/logs?limit=5');
+  });
+
+  it('follows the Vite base of a sub-path deployment (http.base_path)', () => {
+    vi.stubEnv('BASE_URL', '/gologs/');
+    expect(apiUrl('/logs')).toBe('/gologs/api/v1/logs');
+  });
+
+  it('lets VITE_API_BASE override the base entirely', () => {
+    vi.stubEnv('BASE_URL', '/gologs/');
+    vi.stubEnv('VITE_API_BASE', 'https://api.example.com/api/v1');
+    expect(apiUrl('/logs')).toBe('https://api.example.com/api/v1/logs');
   });
 });
 

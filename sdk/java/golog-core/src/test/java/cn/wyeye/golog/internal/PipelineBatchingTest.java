@@ -258,4 +258,17 @@ class PipelineBatchingTest {
         assertEquals(0, collector.requestCount());
         assertEquals(0, pipeline.stats().enqueued());
     }
+
+    @Test
+    void endpointPathPrefixIsKept() {
+        // A Collector behind a path prefix (server http.base_path) is addressed
+        // with it: the endpoint path is part of the base URL.
+        pipeline = Pipeline.start(baseConfig(collector.endpoint() + "/gologs").build());
+        pipeline.log(info("prefixed"));
+        assertTrue(pipeline.flush(5000), "flush should drain the queue");
+
+        List<FakeCollector.Request> requests = collector.requests();
+        assertEquals(1, requests.size());
+        assertEquals("/gologs/api/v1/ingest/logs", requests.get(0).path);
+    }
 }

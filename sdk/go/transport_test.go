@@ -560,3 +560,32 @@ func TestBatchIDsAreUnique(t *testing.T) {
 		t.Fatalf("got %d batches, want 10", len(seen))
 	}
 }
+
+// TestTransportEndpointPathPrefix pins the SDK side of a sub-path deployment
+// (server http.base_path, docs/operations.md §2.4): the path of Endpoint is
+// kept, so `Endpoint: https://xxx/gologs` posts to
+// /gologs/api/v1/ingest/{logs,spans}.
+func TestTransportEndpointPathPrefix(t *testing.T) {
+	fc := newFakeCollector(t)
+	c := newTestClient(t, fc, func(cfg *Config) { cfg.Endpoint = fc.url() + "/gologs" })
+
+	logOnce(c, slog.LevelInfo, "prefixed")
+	_, span := c.StartSpan(context.Background(), "op")
+	span.End()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := c.Flush(ctx); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+
+	seen := map[string]bool{}
+	for _, r := range fc.requests() {
+		seen[r.path] = true
+	}
+	for _, want := range []string{"/gologs" + logsPath, "/gologs" + spansPath} {
+		if !seen[want] {
+			t.Errorf("no request to %q (got %v)", want, seen)
+		}
+	}
+}

@@ -42,7 +42,8 @@ docker compose -f deploy/docker-compose.full.yml up -d --build   # 全套开发�
 ```
 
 镜像多阶段构建：Node 构建 `web/` → Go 静态二进制（`CGO_ENABLED=0`，UI 通过
-`go:embed` 打入）→ Alpine 非 root 运行，`HEALTHCHECK` 调 `/healthz`。
+`go:embed` 打入）→ Alpine 非 root 运行，`HEALTHCHECK` 调 `/healthz`（子路径部署时用
+`-e GOLOG_HEALTHCHECK_PATH=/gologs/healthz` 覆盖，见 §2.4）。
 生产挂载配置与令牌文件，不把 secret 写进镜像：
 
 ```bash
@@ -114,7 +115,7 @@ context（SSE 处理器观察到后关闭流并返回），再继续排空；排
 |---|---|---|
 | `roles` | `all` / 列表 | 可用 `--roles` 覆盖 |
 | `node.id` | 默认 `<hostname>-<pid>` | 必须全局唯一：节点位租约 owner、`usage_hourly.node_id` |
-| `http` | `listen`、超时、TLS、`console_tokens[_file]`、`auth_disabled`、`metrics_token` | **`write_timeout` 保持 0**，否则 SSE 被切断；控制台令牌（`console_tokens`）**每个至少 12 字符**（`MinConsoleTokenLen`，等同完全管理权限）；`metrics_token` 保护 `/metrics` 与详细 `/readyz`（见 §5），设置时至少 16 字符 |
+| `http` | `listen`、`base_path`、超时、TLS、`console_tokens[_file]`、`auth_disabled`、`metrics_token` | **`write_timeout` 保持 0**，否则 SSE 被切断；控制台令牌（`console_tokens`）**每个至少 12 字符**（`MinConsoleTokenLen`，等同完全管理权限）；`metrics_token` 保护 `/metrics` 与详细 `/readyz`（见 §5），设置时至少 16 字符；`base_path` 把整个 HTTP 面挂到一个 URL 前缀下（如 `/gologs`，见 §2.4） |
 | `mysql` | `dsn`、`dialect`、连接池 | `dialect=mysql|goldendb` |
 | `redis` | `addrs`、`master_name`、`tls`、`prefix` | 多地址无 `master_name` ⇒ cluster |
 | `storage` | `type`（`s3` 默认 / `local`）、`local.dir` | 对象存储后端选择（§2.3）；`type` 为空按 `s3` 处理（向后兼容），只有 `type: s3` 才要求 `s3.endpoint`/`s3.bucket` |
@@ -145,6 +146,7 @@ context（SSE 处理器观察到后关闭流并返回），再继续排空；排
 | `GOLOG_CURSOR_SECRET` | `query.cursor_secret` |
 | `GOLOG_NODE_ID` / `GOLOG_LOG_LEVEL` / `GOLOG_HTTP_LISTEN` / `GOLOG_BUCKET_TZ` | 同名配置项 |
 | `GOLOG_HTTP_METRICS_TOKEN` | `http.metrics_token`（保护 `/metrics` 与详细 `/readyz`） |
+| `GOLOG_HTTP_BASE_PATH` | `http.base_path`（子路径部署，如 `/gologs`，见 §2.4） |
 | `GOLOG_CHUNKER_DEAD_LETTER_PREFIX` / `GOLOG_INDEXER_DEAD_LETTER_PREFIX` | `chunker.dead_letter_prefix` / `indexer.dead_letter_prefix`（死信区前缀，默认 `dlq/`） |
 
 YAML 字符串值支持 `${VAR}` 与 `${VAR:-default}`；未设置且无默认值是配置错误。
@@ -192,6 +194,53 @@ golog-server config-check --config /etc/golog/golog.yaml
 - 冷层容量 = 本地磁盘容量：`retention.cold_days` 到期后由 Retention/Janitor 删除对象，
   不需要 S3 的 Bucket 生命周期规则；磁盘水位要留出 Compactor 合并（临时 2 倍空间）
   与暂存文件的余量。
+
+### 2.4 子路径部署（http.base_path）
+
+默认所有路径都在根（`/api/v1/...`、`/v1/...`、`/mcp`、`/healthz`、`/metrics` 与 UI 的
+`/assets/...`）。要让整个服务挂在 `https://xxx/gologs/` 这样的前缀下，设置
+`http.base_path: /gologs`（或 `GOLOG_HTTP_BASE_PATH=/gologs`），并用**同一个前缀**构建
+Web UI（资源与 API 都是绝对 URL，前缀是构建期决定的）：
+
+```bash
+make web-embed GOLOG_WEB_BASE=/gologs/
+# 等价于：cd web && GOLOG_WEB_BASE=/gologs/ GOLOG_WEB_OUTDIR=../server/web/dist npm run build
+# 自建镜像：docker build --build-arg GOLOG_WEB_BASE=/gologs/ -f deploy/Dockerfile -t golog-server .
+```
+
+行为：
+
+- 前缀在**进程内**剥掉，所以反向代理**必须原样转发前缀**，不要 `rewrite` 去前缀、
+  也不要用带 URI 的 `proxy_pass`（如 `proxy_pass http://upstream/;`）。配错时所有请求
+  都答 404 JSON（`NOT_FOUND`，message 里写明进程实际挂载的前缀）；
+- 所有路由整体平移：`/gologs/api/v1/logs`、OTLP `/gologs/v1/logs`、`/gologs/mcp`、
+  `/gologs/healthz`、`/gologs/readyz`、`/gologs/metrics`、UI `/gologs/assets/...`；
+  根路径不再提供任何路由（`/`、`/healthz` 返回 404 JSON）；
+- `/gologs`（无尾斜杠）返回 308 到 `/gologs/`（否则 SPA 的相对引用会掉出前缀）；
+- 采集端 SDK 的 `endpoint` 写带前缀的基地址（如 `https://xxx/gologs`），SDK 自己拼
+  `/api/v1/ingest/logs`；MCP 客户端地址变为 `https://xxx/gologs/mcp`；
+- 健康检查与指标抓取路径跟着改：容器镜像的 HEALTHCHECK 用
+  `GOLOG_HEALTHCHECK_PATH=/gologs/healthz` 覆盖，k8s 的 `httpGet.path`、Prometheus 的
+  `metrics_path` 同理；
+- 前缀只接受普通路径段（字母数字与 `-_.~`，不得有 `//`、`.`、`..`），非法值启动即失败；
+- UI 的前缀是构建期固定的：同一个二进制不能同时服务两个不同前缀。若网关把 UI 与 API
+  分开挂，可用 `VITE_API_BASE` 单独指定 API 地址（可为绝对 URL）；
+- 启动时会比对内嵌 UI 的构建前缀与 `http.base_path`，不一致打 WARN
+  （`the embedded Web UI was built for a different URL prefix`）：此时 API 正常，但页面
+  会白屏（资源 404），按提示用 `GOLOG_WEB_BASE` 重新构建即可。
+
+nginx 示例（**不剥前缀**，`proxy_pass` 不带 URI）：
+
+```nginx
+location /gologs/ {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_set_header Host $host;
+    proxy_http_version 1.1;
+    proxy_buffering off;              # Live Tail（SSE）不要缓冲
+    proxy_read_timeout 3600s;
+}
+location = /gologs { return 308 /gologs/; }
+```
 
 ## 3. Redis 要求
 
@@ -331,6 +380,9 @@ retention:
   “只告警”，不阻止启动。
 
 ## 5. 健康检查、指标与告警
+
+> 配置了 `http.base_path`（§2.4）时，下表的路径都加上该前缀（如 `/gologs/healthz`），
+> 根路径不再响应。
 
 | 端点 | 语义 |
 |---|---|

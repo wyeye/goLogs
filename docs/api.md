@@ -2,6 +2,8 @@
 
 所有路径前缀 `/api/v1`。鉴权：`Authorization: Bearer <console_token>`（见 [architecture.md](architecture.md) §8）。
 
+> 部署在子路径下时（`http.base_path`，如 `https://xxx/gologs`），本文所有路径都相对该前缀：`/gologs/api/v1/logs`。见 [operations.md](operations.md) §2.4。
+
 ## 1. 通用约定
 
 - **数据查询必带时间**：凡查询日志、span、链路、统计的接口，`from`/`to` 必填。元数据/配置类接口（应用、Key、规则）不属于数据查询，不受此约束。

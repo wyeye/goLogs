@@ -22,6 +22,9 @@ mutable admin data.
 ```bash
 npm run dev            # dev server; /api proxied to the real backend :8080
 GOLOG_API_PROXY=http://other-host:8080 npm run dev
+# develop against a sub-path deployment: the dev server serves /gologs/ and
+# proxies /gologs/api/... to the backend's /api/...
+GOLOG_WEB_BASE=/gologs/ npm run dev
 ```
 
 ## Scripts
@@ -38,22 +41,29 @@ GOLOG_API_PROXY=http://other-host:8080 npm run dev
 
 ## Build & embedding into the Go server
 
-The bundle is served from `/` by a plain `http.FileServer` with an SPA
-fallback to `index.html` (Vite `base: '/'`, `BrowserRouter`). The production
-output directory is configurable, default `web/dist`:
+The bundle is served by the Go server (an `http.ServeMux` + SPA fallback to
+`index.html`) from the URL prefix it was built for: `/` by default, or the
+server's `http.base_path` (e.g. `/gologs/`) so the whole deployment can live
+under `https://xxx/gologs/`. Vite `base`, `BrowserRouter`'s `basename` and the
+API client's default base all derive from that one value. The production output
+directory is configurable, default `web/dist`:
 
 ```bash
-# default: web/dist
+# default: web/dist, served from the root
 npm run build
 
 # emit straight into the Go embed directory
 GOLOG_WEB_OUTDIR=../server/web/dist npm run build
+
+# same, built for a sub-path deployment (must match http.base_path)
+GOLOG_WEB_BASE=/gologs/ GOLOG_WEB_OUTDIR=../server/web/dist npm run build
 ```
 
-The Go binary embeds `server/web/dist` via `go:embed`; a minimal SPA fallback
-(serve `index.html` for unknown non-`/api`, non-asset paths) is all that is
-needed on the server side. Hashed assets under `/assets/` are cacheable
-forever.
+`VITE_API_BASE` overrides only the API location (useful when a gateway serves
+the UI and the API under different paths/hosts); it may be an absolute URL.
+
+Hashed assets under `<base>assets/` are cacheable forever; `index.html` is
+`no-store`.
 
 ## Console token
 

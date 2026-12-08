@@ -122,6 +122,63 @@ func DistFS() fs.FS {
 	return sub
 }
 
+// maxIndexBytes bounds the entry document read by AssetBase.
+const maxIndexBytes = 1 << 20
+
+// AssetBase returns the URL prefix the entry document references its hashed
+// assets with — the Vite `base` of the build ("" for the root) — and whether it
+// could be determined. It is the build-time half of http.base_path: a UI built
+// for "/" cannot be served under "/gologs" (its assets are absolute URLs), so
+// the server compares this with its configuration at start-up.
+//
+// Only the entry document is inspected: Vite emits the assets as absolute paths
+// in src/href attributes ("<base>assets/<name>"). An absolute URL on another
+// host, a protocol-relative reference and a document without asset references
+// all report ok=false.
+func (h *Handler) AssetBase() (string, bool) {
+	if h.placeholder != nil {
+		// The UI was never built: there is no build prefix to compare.
+		return "", false
+	}
+	file, err := h.fs.Open(h.indexFile)
+	if err != nil {
+		return "", false
+	}
+	defer func() { _ = file.Close() }()
+	data, err := io.ReadAll(io.LimitReader(file, maxIndexBytes))
+	if err != nil {
+		return "", false
+	}
+	for _, attr := range []string{`src="`, `href="`} {
+		rest := data
+		for {
+			i := bytes.Index(rest, []byte(attr))
+			if i < 0 {
+				break
+			}
+			rest = rest[i+len(attr):]
+			end := bytes.IndexByte(rest, '"')
+			if end < 0 {
+				break
+			}
+			value := string(rest[:end])
+			if k := strings.Index(value, h.assetPrefix); k >= 0 {
+				base := strings.TrimSuffix(value[:k], "/")
+				// "" is the root; anything else must be a local path (an
+				// external or protocol-relative asset host says nothing
+				// about this server's prefix).
+				if base == "" {
+					return "", true
+				}
+				if strings.HasPrefix(base, "/") && !strings.HasPrefix(base, "//") {
+					return base, true
+				}
+			}
+		}
+	}
+	return "", false
+}
+
 // ServeHTTP implements http.Handler.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {

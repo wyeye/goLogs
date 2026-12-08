@@ -22,6 +22,9 @@ roles: all
 
 http:
   listen: ":8080"
+  # Serve everything under a prefix, e.g. "/gologs" (docs/operations.md §2.4).
+  # Build the UI with the same prefix: GOLOG_WEB_BASE=/gologs/.
+  base_path: ""
   # Console/query API tokens; each at least 12 characters. Prefer
   # GOLOG_CONSOLE_TOKENS in production.
   console_tokens: ["dev-console-token-change-me"]

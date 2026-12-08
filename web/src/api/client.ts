@@ -1,7 +1,10 @@
 // Typed fetch wrapper for the goLogs API v1.
 //
-// - Relative base path (`/api/v1`) so the UI works from the Go server or the
-//   Vite proxy without a hard-coded host.
+// - Relative base path derived from the Vite `base` (import.meta.env.BASE_URL),
+//   so the UI works from the Go server root, from a deployment mounted under
+//   http.base_path (e.g. /gologs/api/v1) or through the Vite proxy, without a
+//   hard-coded host. `VITE_API_BASE` overrides it entirely (it may be an
+//   absolute URL on another host).
 // - `ApiError` carries status + API error code + details so the UI can offer
 //   actionable fixes (shrink window, add service, set token, ...).
 // - The console token is sent as `Authorization: Bearer`; a 401 notifies the
@@ -9,7 +12,17 @@
 
 import type { ApiErrorBody } from './types';
 
-const API_BASE: string = (import.meta.env.VITE_API_BASE as string | undefined) || '/api/v1';
+/**
+ * The API base: `VITE_API_BASE` when set, otherwise the Vite `base` plus
+ * `/api/v1` (the server mounts the API below http.base_path too). Computed on
+ * demand so a test can stub import.meta.env.BASE_URL.
+ */
+export function apiBase(): string {
+  const override = import.meta.env.VITE_API_BASE as string | undefined;
+  if (override) return override;
+  const viteBase = (import.meta.env.BASE_URL || '/').replace(/\/+$/, '');
+  return `${viteBase}/api/v1`;
+}
 
 export class ApiError extends Error {
   readonly status: number;
@@ -56,7 +69,7 @@ export function buildQueryString(params: QueryParams | undefined): string {
 
 export function apiUrl(path: string, params?: QueryParams): string {
   const normalized = path.startsWith('/') ? path : `/${path}`;
-  return `${API_BASE}${normalized}${buildQueryString(params)}`;
+  return `${apiBase()}${normalized}${buildQueryString(params)}`;
 }
 
 let authToken: string | null = null;
