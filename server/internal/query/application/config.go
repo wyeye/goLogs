@@ -32,8 +32,10 @@ const (
 	// DefaultHeartbeatInterval is the live-tail heartbeat interval
 	// (docs/api.md §3.5).
 	DefaultHeartbeatInterval = 15 * time.Second
-	// MaxTailServices is the largest number of services of one SSE stream.
-	MaxTailServices = 5
+	// MaxTailServices is the largest number of services of one SSE stream
+	// (docs/api.md §3.5). It mirrors the HTTP transport cap so direct callers of
+	// TailService cannot exceed it either.
+	MaxTailServices = 15
 )
 
 // Ticker abstracts *time.Ticker so tests can drive heartbeats and watch

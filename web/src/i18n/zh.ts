@@ -210,10 +210,14 @@ export const zh: Record<string, string> = {
   'Buffer limit {count} reached, oldest rows dropped': '缓冲区上限 {count}，已丢弃最旧的行',
   'Server lagged: {count} records dropped': '服务端滞后：丢弃了 {count} 条',
   'Waiting for logs...': '等待日志…',
-  'Select 1-5 services to start the live tail': '选择 1-5 个服务以启动实时日志',
-  'Too many services': '服务数量过多',
-  'Choose at most 5 services for live tail': '实时日志最多选择 5 个服务',
-  'Selected {count}/5': '已选 {count}/5',
+  'Select an application or at least one service to start the live tail':
+    '选择应用或至少一个服务以启动实时日志',
+  'This application has no services to tail': '该应用下暂无服务，无法启动实时日志',
+  'This application has {count} services; select at most {max}':
+    '该应用下有 {count} 个服务，请选择最多 {max} 个服务',
+  'All services of the application': '该应用下全部服务',
+  'Choose at most {max} services for live tail': '实时日志最多选择 {max} 个服务',
+  'Selected {count}/{max}': '已选 {count}/{max}',
   'Live stream failed after {count} attempts. Check the console token and filters.':
     '实时日志在 {count} 次尝试后仍连接失败，请检查控制台令牌与筛选条件。',
   'This browser does not support EventSource.': '当前浏览器不支持 EventSource。',

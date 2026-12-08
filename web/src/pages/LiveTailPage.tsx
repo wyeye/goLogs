@@ -13,6 +13,9 @@ import { formatLocalTime, formatUtcTime } from '../lib/time';
 
 const EMPTY_PARAMS: LogStreamParams = { services: [], level_min: 'INFO' };
 
+/** Must match the server-side live-tail cap (docs/api.md §3.5). */
+const STREAM_MAX_SERVICES = 15;
+
 const STATUS_KEYS: Record<string, string> = {
   idle: 'Not subscribed',
   connecting: 'Connecting...',
@@ -59,16 +62,35 @@ export function LiveTailPage(): JSX.Element {
   });
 
   const subscribe = (): void => {
-    if (services.length === 0) {
-      setFormError(t('Select 1-5 services to start the live tail'));
+    if (!appId && services.length === 0) {
+      setFormError(t('Select an application or at least one service to start the live tail'));
       return;
     }
-    if (services.length > 5) {
-      setFormError(t('Choose at most 5 services for live tail'));
+    if (services.length > STREAM_MAX_SERVICES) {
+      setFormError(
+        t('Choose at most {max} services for live tail', { max: STREAM_MAX_SERVICES }),
+      );
+      return;
+    }
+    if (appId && services.length === 0 && servicesQuery.data?.items.length === 0) {
+      setFormError(t('This application has no services to tail'));
+      return;
+    }
+    if (
+      appId &&
+      services.length === 0 &&
+      (servicesQuery.data?.items.length ?? 0) > STREAM_MAX_SERVICES
+    ) {
+      setFormError(
+        t('This application has {count} services; select at most {max}', {
+          count: servicesQuery.data?.items.length ?? 0,
+          max: STREAM_MAX_SERVICES,
+        }),
+      );
       return;
     }
     setFormError(null);
-    setSubscription({ services, level_min: level, q: keywordDraft.trim() });
+    setSubscription({ services, appId: appId || undefined, level_min: level, q: keywordDraft.trim() });
   };
 
   const rows = useMemo(() => [...stream.rows].reverse(), [stream.rows]);
@@ -128,8 +150,8 @@ export function LiveTailPage(): JSX.Element {
             setServices(next);
             setFormError(null);
           }}
-          max={5}
           placeholder={t('Select services')}
+          max={STREAM_MAX_SERVICES}
         />
         <SelectField
           label={t('Min level')}
@@ -149,10 +171,14 @@ export function LiveTailPage(): JSX.Element {
           />
         </Field>
         <div className="filter-actions">
-          <ActionButton type="submit" variant="primary" disabled={services.length > 5}>
+          <ActionButton type="submit" variant="primary" disabled={services.length > STREAM_MAX_SERVICES}>
             {t('Subscribe')}
           </ActionButton>
-          <span className="muted small">{t('Selected {count}/5', { count: services.length })}</span>
+          <span className="muted small">
+            {services.length === 0 && appId
+              ? t('All services of the application')
+              : t('Selected {count}/{max}', { count: services.length, max: STREAM_MAX_SERVICES })}
+          </span>
         </div>
         {formError ? (
           <p className="inline-error" role="alert">
@@ -198,7 +224,7 @@ export function LiveTailPage(): JSX.Element {
       </div>
 
       {!subscription ? (
-        <EmptyState title={t('Select 1-5 services to start the live tail')} />
+        <EmptyState title={t('Select an application or at least one service to start the live tail')} />
       ) : rows.length === 0 ? (
         <EmptyState title={t('Waiting for logs...')} />
       ) : (

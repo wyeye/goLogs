@@ -82,7 +82,7 @@
 
 **应用过滤（`app_id`，`/logs`、`/traces`、`/logs/stream` 通用）**：日志与 span 记录本身不带应用 ID，因此 `app_id` 由服务端展开为该应用名下的服务名后再查询（等价于传入这些 `service`）。
 
-- 只给 `app_id`：使用该应用的全部服务；若服务数超过该接口的 `service` 上限（日志/链路 10、Live Tail 5），返回 400 `INVALID_PARAM`（`details.param=app_id`），需用 `service` 收窄，不会静默截断。
+- 只给 `app_id`：使用该应用的全部服务；若服务数超过该接口的 `service` 上限（日志/链路 10、Live Tail 15），返回 400 `INVALID_PARAM`（`details.param=app_id`），需用 `service` 收窄，不会静默截断。
 - 同时给 `service`：只保留属于该应用的服务；交集为空时 `/logs`、`/traces` 返回空 `items`（不会退化为“全部服务”），`/logs/stream` 返回 400。
 - 应用不存在或尚无服务：同样视为空结果。
 - 不同应用下存在同名服务时，日志层无法区分归属，过滤结果包含该服务名的全部日志（并集语义，与 MCP 作用域一致）。
@@ -162,8 +162,8 @@
 
 | 参数 | 说明 |
 |---|---|
-| `service`（可重复，≤5；与 `app_id` 至少给一个） | 限定服务，避免全量推送 |
-| `app_id` | 展开为该应用的服务，语义同 §3.1「应用过滤」；服务数 >5 时需用 `service` 收窄 |
+| `service`（可重复，≤15；与 `app_id` 至少给一个） | 限定服务（与 `app_id` 同时给出时取交集） |
+| `app_id` | 展开为该应用的全部服务，语义同 §3.1「应用过滤」；服务数 >15 时需用 `service` 收窄 |
 | `level_min` | 默认 INFO |
 | `q` | 同 §3.2（不含 `contains:`） |
 

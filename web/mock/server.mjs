@@ -470,18 +470,16 @@ function handleStream(req, res, url, data) {
     .flatMap((v) => v.split(','))
     .map((s) => s.trim())
     .filter(Boolean);
-  if (services.length > 5) {
-    throw badRequest('INVALID_PARAM', 'at most 5 services are allowed for live tail', { max: 5 });
+  // Live tail allows at most 15 services (docs/api.md §3.5).
+  if (services.length > 15) {
+    throw badRequest('INVALID_PARAM', 'at most 15 services are allowed for live tail', { max: 15 });
   }
-  services = applyAppFilter(data, url.searchParams, services, 5);
+  services = applyAppFilter(data, url.searchParams, services, 15);
   if (services.length === 1 && services[0] === NO_SERVICE) {
     throw badRequest('INVALID_PARAM', 'the application has no matching service to tail');
   }
   if (services.length === 0) {
     throw badRequest('INVALID_PARAM', 'at least one service (or app_id) is required for live tail');
-  }
-  if (services.length > 5) {
-    throw badRequest('INVALID_PARAM', 'at most 5 services are allowed for live tail', { max: 5 });
   }
   const levelRaw = url.searchParams.get('level_min');
   const level_min = levelRaw ? normalizeLevel(levelRaw) : 'INFO';

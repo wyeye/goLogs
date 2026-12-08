@@ -83,6 +83,19 @@ describe('useLogStream', () => {
     expect(source.closed).toBe(true);
   });
 
+  it('builds an SSE URL with app_id instead of an explicit service list', () => {
+    const { unmount } = renderHook(() =>
+      useLogStream(
+        { services: [], appId: '7', level_min: 'INFO' },
+        { token: 'tok-1', EventSourceImpl: FakeEventSource as unknown as typeof EventSource },
+      ),
+    );
+    const source = lastSource();
+    expect(source.url).toContain('app_id=7');
+    expect(source.url).not.toContain('service=');
+    unmount();
+  });
+
   it('buffers rows, caps the buffer and reports lagged/overflow drops', () => {
     const { result, unmount } = renderHook(() =>
       useLogStream(params, {

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/wyeye/goLogs/server/internal/platform/httpx"
+	queryapp "github.com/wyeye/goLogs/server/internal/query/application"
 	"github.com/wyeye/goLogs/server/internal/query/interfaces/queryerror"
 	"github.com/wyeye/goLogs/server/internal/query/interfaces/queryparams"
 )
@@ -69,9 +70,10 @@ const (
 	// MaxServeServices is the largest number of service values of one query
 	// (docs/api.md §3.1).
 	MaxServeServices = queryparams.MaxServeServices
-	// MaxStreamServices is the largest number of services of one live-tail
-	// stream (docs/api.md §3.5).
-	MaxStreamServices = 5
+	// StreamServicesLimit is the largest number of services one live-tail stream
+	// may watch (docs/api.md §3.5); an app_id expansion is held to the same
+	// limit and must be narrowed with service.
+	StreamServicesLimit = queryapp.MaxTailServices
 	// MaxOpsWindow is the largest window of GET /ops/chunks (T12b brief: 24h).
 	MaxOpsWindow = 24 * time.Hour
 	// MaxOpsChunks bounds the /ops/chunks response size (the UI table is not

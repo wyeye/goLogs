@@ -142,18 +142,73 @@ func TestStreamLogsDefaults(t *testing.T) {
 	require.Equal(t, "", tail.lastQ)
 }
 
+func TestStreamLogsAcceptsFifteenServices(t *testing.T) {
+	tail := &fakeTailAPI{}
+	h := newStreamHandler(t, tail)
+	tail.subscribeFn = func(context.Context, []string, kernel.Level, string) (<-chan queryapp.TailEvent, func(), error) {
+		events := make(chan queryapp.TailEvent)
+		close(events)
+		return events, func() {}, nil
+	}
+	rec := serve(h, http.MethodGet, PathLogStream+"?"+strings.TrimPrefix(manyServices(StreamServicesLimit), "&"))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Len(t, tail.lastServices, StreamServicesLimit)
+}
+
+func TestStreamLogsRejectsMoreThanFifteenServices(t *testing.T) {
+	tail := &fakeTailAPI{}
+	h := newStreamHandler(t, tail)
+	rec := serve(h, http.MethodGet, PathLogStream+"?"+strings.TrimPrefix(manyServices(StreamServicesLimit+1), "&"))
+	body := requireAPIError(t, rec, http.StatusBadRequest, httpx.CodeInvalidParam)
+	require.Equal(t, "service", body.Error.Details["param"])
+	require.Zero(t, tail.calls, "an over-limit request must not subscribe")
+}
+
+func TestStreamLogsByApplication(t *testing.T) {
+	tail := &fakeTailAPI{}
+	h := newStreamHandler(t, tail)
+	h.deps.Apps = fakeApps{byApp: map[int64][]string{7: {"a", "b", "c", "d", "e", "f", "g"}}}
+	tail.subscribeFn = func(context.Context, []string, kernel.Level, string) (<-chan queryapp.TailEvent, func(), error) {
+		events := make(chan queryapp.TailEvent)
+		close(events)
+		return events, func() {}, nil
+	}
+	rec := serve(h, http.MethodGet, PathLogStream+"?app_id=7")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, []string{"a", "b", "c", "d", "e", "f", "g"}, tail.lastServices,
+		"app_id alone expands to every service of the application")
+}
+
+func TestStreamLogsByApplicationTooManyServices(t *testing.T) {
+	tail := &fakeTailAPI{}
+	h := newStreamHandler(t, tail)
+	many := make([]string, StreamServicesLimit+1)
+	for i := range many {
+		many[i] = fmt.Sprintf("svc-%d", i)
+	}
+	h.deps.Apps = fakeApps{byApp: map[int64][]string{9: many}}
+	rec := serve(h, http.MethodGet, PathLogStream+"?app_id=9")
+	body := requireAPIError(t, rec, http.StatusBadRequest, httpx.CodeInvalidParam)
+	require.Equal(t, "app_id", body.Error.Details["param"])
+	require.Zero(t, tail.calls, "an over-limit application must be narrowed with service")
+}
+
+func TestStreamLogsByApplicationWithoutServices(t *testing.T) {
+	tail := &fakeTailAPI{}
+	h := newStreamHandler(t, tail)
+	h.deps.Apps = fakeApps{byApp: map[int64][]string{8: {}}}
+	rec := serve(h, http.MethodGet, PathLogStream+"?app_id=8")
+	body := requireAPIError(t, rec, http.StatusBadRequest, httpx.CodeInvalidParam)
+	require.Equal(t, "app_id", body.Error.Details["param"])
+	require.Zero(t, tail.calls, "an application without services must not subscribe")
+}
+
 func TestStreamLogsParameterErrors(t *testing.T) {
 	tail := &fakeTailAPI{}
 	h := newStreamHandler(t, tail)
 
 	t.Run("service required", func(t *testing.T) {
 		rec := serve(h, http.MethodGet, "/api/v1/logs/stream")
-		body := requireAPIError(t, rec, http.StatusBadRequest, httpx.CodeInvalidParam)
-		require.Equal(t, "service", body.Error.Details["param"])
-	})
-
-	t.Run("at most five services", func(t *testing.T) {
-		rec := serve(h, http.MethodGet, PathLogStream+"?"+strings.TrimPrefix(manyServices(6), "&"))
 		body := requireAPIError(t, rec, http.StatusBadRequest, httpx.CodeInvalidParam)
 		require.Equal(t, "service", body.Error.Details["param"])
 	})

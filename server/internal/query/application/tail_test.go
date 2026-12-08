@@ -92,7 +92,6 @@ func TestTailSubscribeValidation(t *testing.T) {
 	}{
 		{name: "no service", services: nil, levelMin: kernel.LevelInfo},
 		{name: "empty services", services: []string{" ", ""}, levelMin: kernel.LevelInfo},
-		{name: "too many services", services: []string{"a", "b", "c", "d", "e", "f"}, levelMin: kernel.LevelInfo},
 		{name: "invalid level", services: []string{"a"}, levelMin: kernel.Level(7)},
 		{name: "invalid q", services: []string{"a"}, levelMin: kernel.LevelInfo, q: `"unterminated`},
 		{name: "contains not supported", services: []string{"a"}, levelMin: kernel.LevelInfo, q: "contains:timeout"},
@@ -104,9 +103,24 @@ func TestTailSubscribeValidation(t *testing.T) {
 		})
 	}
 
+	// The maximum number of watched services is accepted...
+	many := make([]string, MaxTailServices)
+	for i := range many {
+		many[i] = fmt.Sprintf("svc-%d", i)
+	}
+	_, cancel, err := f.svc.Subscribe(ctx, many, kernel.LevelInfo, "")
+	require.NoError(t, err)
+	require.Equal(t, many, f.source.subscribed)
+	cancel()
+
+	// ...and one more is rejected.
+	tooMany := append(append([]string(nil), many...), "svc-over-limit")
+	_, _, err = f.svc.Subscribe(ctx, tooMany, kernel.LevelInfo, "")
+	require.ErrorIs(t, err, ErrInvalidRequest)
+
 	// Subscribe failures of the source are reported.
 	f.source.subErr = errors.New("redis down")
-	_, _, err := f.svc.Subscribe(ctx, []string{"a"}, kernel.LevelInfo, "")
+	_, _, err = f.svc.Subscribe(ctx, []string{"a"}, kernel.LevelInfo, "")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "subscribe live tail")
 }

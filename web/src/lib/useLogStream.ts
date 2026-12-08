@@ -14,6 +14,8 @@ import type { Level, LogRecord } from '../api/types';
 
 export interface LogStreamParams {
   services: string[];
+  /** Application scope; the server expands it to that app's services. */
+  appId?: string;
   level_min: Level;
   q?: string;
 }
@@ -58,6 +60,7 @@ export function buildLogStreamUrl(
     '/logs/stream',
     {
       service: params.services,
+      app_id: params.appId || undefined,
       level_min: params.level_min,
       q: params.q || undefined,
     },
@@ -99,6 +102,7 @@ export function useLogStream(
   maxRowsRef.current = maxRows;
 
   const servicesKey = params.services.join(',');
+  const appId = params.appId ?? '';
   const q = params.q ?? '';
 
   const appendRows = useCallback((incoming: LogRecord[]) => {
@@ -119,7 +123,7 @@ export function useLogStream(
     everOpenedRef.current = false;
     setReconnectAttempt(0);
     setErrorMessage(null);
-    if (!enabled || params.services.length === 0) {
+    if (!enabled || (params.services.length === 0 && !appId)) {
       setStatus('idle');
       return;
     }
@@ -133,7 +137,7 @@ export function useLogStream(
 
     const connect = () => {
       if (disposed) return;
-      const url = buildLogStreamUrl({ services: params.services, level_min: params.level_min, q }, token);
+      const url = buildLogStreamUrl({ services: params.services, appId, level_min: params.level_min, q }, token);
       let source: EventSource;
       try {
         source = new Impl(url);
@@ -221,7 +225,7 @@ export function useLogStream(
     };
     // Reconnect only when the subscription actually changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, servicesKey, params.level_min, q, token, EventSourceImpl, reconnectBaseMs, reconnectMaxMs, maxReconnectAttempts, appendRows]);
+  }, [enabled, servicesKey, appId, params.level_min, q, token, EventSourceImpl, reconnectBaseMs, reconnectMaxMs, maxReconnectAttempts, appendRows]);
 
   const pause = useCallback(() => {
     pausedRef.current = true;

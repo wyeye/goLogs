@@ -45,7 +45,7 @@ func (h *Handler) streamLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	services, aerr := queryparams.ParseServices(q, MaxStreamServices)
+	services, aerr := queryparams.ParseServices(q, StreamServicesLimit)
 	if aerr != nil {
 		h.writeError(w, r, aerr)
 		return
@@ -58,7 +58,7 @@ func (h *Handler) streamLogs(w http.ResponseWriter, r *http.Request) {
 	if appID != 0 {
 		appCtx, cancelApp := h.requestContext(r)
 		var empty bool
-		services, empty, aerr = h.resolveAppServices(appCtx, appID, services, MaxStreamServices)
+		services, empty, aerr = h.resolveAppServices(appCtx, appID, services, StreamServicesLimit)
 		cancelApp()
 		if aerr != nil {
 			h.writeError(w, r, aerr)
