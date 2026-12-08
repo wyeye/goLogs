@@ -3,9 +3,10 @@
 // output in web/dist, served by go:embed, no CDN) and serves it with the
 // caching and SPA-fallback rules a single-page application needs.
 //
-// The handler is tolerant of a missing build: server/web/dist always contains
-// at least a placeholder index.html, so a source checkout still answers "/"
-// with an explanation instead of a 404.
+// The handler is tolerant of a missing build: the embedded dist of a source
+// checkout holds no index.html (dist is a build output and stays out of git), so
+// the handler serves a built-in page that answers "/" with an explanation
+// instead of a 404.
 package web
 
 import (
@@ -23,10 +24,22 @@ import (
 )
 
 // distFS holds the Vite build output. `all:` includes files whose names start
-// with "_" or "." (Vite emits some).
+// with "_" or "." (Vite emits some). dist is not tracked by git; the committed
+// dist/.keep only keeps the directory (go:embed needs one matchable file) so a
+// fresh checkout compiles.
 //
 //go:embed all:dist
 var distFS embed.FS
+
+// placeholderIndex is the entry document served when the UI was never built.
+// It lives in Go rather than in dist because dist belongs to Vite (which wipes
+// it on every build).
+const placeholderIndex = `<!doctype html>
+<html lang="zh-CN">
+  <head><meta charset="utf-8" /><title>goLogs</title></head>
+  <body><p>goLogs UI not built. Run <code>make web-embed</code>.</p></body>
+</html>
+`
 
 // Cache headers (seconds).
 const (
@@ -58,12 +71,16 @@ type Handler struct {
 	fs          fs.FS
 	assetPrefix string
 	indexFile   string
+	// placeholder, when set, replaces the entry document read from fs: the UI
+	// was not built, so there is no index file to serve.
+	placeholder []byte
 }
 
 // NewHandler validates cfg and returns the UI handler.
 func NewHandler(cfg Config) (*Handler, error) {
+	embedded := cfg.FS == nil
 	fsys := cfg.FS
-	if fsys == nil {
+	if embedded {
 		sub, err := fs.Sub(distFS, "dist")
 		if err != nil {
 			return nil, err
@@ -79,14 +96,20 @@ func NewHandler(cfg Config) (*Handler, error) {
 	if cfg.IndexFile == "" {
 		cfg.IndexFile = "index.html"
 	}
-	if _, err := fs.Stat(fsys, cfg.IndexFile); err != nil {
-		return nil, errors.New("web: UI index file " + cfg.IndexFile + " is missing from the embedded dist")
-	}
-	return &Handler{
+	h := &Handler{
 		fs:          fsys,
 		assetPrefix: cfg.AssetPrefix,
 		indexFile:   cfg.IndexFile,
-	}, nil
+	}
+	if _, err := fs.Stat(fsys, cfg.IndexFile); err != nil {
+		if !embedded {
+			// An explicitly supplied FS is a caller's build: falling back to the
+			// "not built" page would hide a packaging mistake.
+			return nil, errors.New("web: UI index file " + cfg.IndexFile + " is missing from the embedded dist")
+		}
+		h.placeholder = []byte(placeholderIndex)
+	}
+	return h, nil
 }
 
 // DistFS returns the embedded dist directory as an fs.FS (for tests and
@@ -133,22 +156,35 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if h.placeholder != nil && strings.HasPrefix(clean, h.assetPrefix) {
+		// A UI that was never built has no assets: answering a script or
+		// stylesheet request with the placeholder document would only hide the
+		// real cause behind a console error.
+		writeAPIError(w, http.StatusNotFound, "NOT_FOUND", "UI asset not found: the UI was not built")
+		return
+	}
+
 	// Not a file: a client-side route. Hand the SPA its entry document.
 	h.serveFile(w, r, h.indexFile, false)
 }
 
 // serveFile writes one file with the cache policy of its kind.
 func (h *Handler) serveFile(w http.ResponseWriter, r *http.Request, name string, immutable bool) {
-	file, err := h.fs.Open(name)
-	if err != nil {
-		writeAPIError(w, http.StatusNotFound, "NOT_FOUND", "UI asset not found")
-		return
-	}
-	defer func() { _ = file.Close() }()
-	data, err := io.ReadAll(file)
-	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, "INTERNAL", "could not read UI asset")
-		return
+	var data []byte
+	if name == h.indexFile && h.placeholder != nil {
+		data = h.placeholder
+	} else {
+		file, err := h.fs.Open(name)
+		if err != nil {
+			writeAPIError(w, http.StatusNotFound, "NOT_FOUND", "UI asset not found")
+			return
+		}
+		defer func() { _ = file.Close() }()
+		data, err = io.ReadAll(file)
+		if err != nil {
+			writeAPIError(w, http.StatusInternalServerError, "INTERNAL", "could not read UI asset")
+			return
+		}
 	}
 
 	header := w.Header()

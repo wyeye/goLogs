@@ -4,7 +4,7 @@
 examples/go-inventory/go-inventory
 scripts/e2e/harness/harness
 /server/web/dist/*
-!/server/web/dist/index.html
+!/server/web/dist/.keep
 /web/node_modules/
 /web/dist/
 *.test

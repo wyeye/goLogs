@@ -28,7 +28,7 @@ infra-down:
 build:
 	cd server && go build ./...
 # Static server binary with the Web UI embedded (make web-embed first for a real
-# UI; a source checkout embeds the placeholder page in server/web/dist).
+# UI; a source checkout embeds the built-in "UI not built" page).
 build-server:
 	cd server && CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o ../bin/golog-server ./cmd/golog-server
 	@ls -lh bin/golog-server

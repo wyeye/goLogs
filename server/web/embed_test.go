@@ -162,21 +162,35 @@ func TestNewHandlerRejectsMissingIndex(t *testing.T) {
 }
 
 func TestEmbeddedPlaceholderHandler(t *testing.T) {
-	// The repository ships server/web/dist/index.html, so the zero Config is
-	// always usable and explains that the UI was not built.
+	// A source checkout ships no UI build (dist is git-ignored), so the zero
+	// Config falls back to the built-in page that explains how to build it.
 	h, err := NewHandler(Config{})
 	require.NoError(t, err)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 	require.Equal(t, http.StatusOK, rec.Code)
-	require.NotEmpty(t, rec.Body.String())
+	require.Contains(t, rec.Body.String(), "make web-embed")
 	require.Equal(t, "text/html; charset=utf-8", rec.Header().Get("Content-Type"))
+	require.Equal(t, "no-cache, no-store, must-revalidate", rec.Header().Get("Cache-Control"))
+
+	// Client-side routes get the same page, but asset requests must not: an
+	// unbuilt UI has no scripts or stylesheets to serve.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/logs", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Body.String(), "make web-embed")
+
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/assets/index-abc123.js", nil))
+	require.Equal(t, http.StatusNotFound, rec.Code)
+	require.Equal(t, "application/json; charset=utf-8", rec.Header().Get("Content-Type"))
 }
 
 func TestDistFS(t *testing.T) {
 	fsys := DistFS()
 	require.NotNil(t, fsys)
-	_, err := fs.Stat(fsys, "index.html")
+	// dist itself is a build output: only the keep-file is committed.
+	_, err := fs.Stat(fsys, ".keep")
 	require.NoError(t, err)
 }
 

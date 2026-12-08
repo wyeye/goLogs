@@ -1,0 +1,2 @@
+# dist is a build output: `make web-embed` writes here, git ignores it.
+# This file only keeps the directory present so //go:embed all:dist matches.
