@@ -4,6 +4,7 @@ import type {
   StorageAppUsage,
   StorageDatabase,
   StorageObjectStore,
+  StorageRedis,
   StorageUsageResponse,
 } from '../api/types';
 import { ApiErrorPanel } from '../components/ApiErrorPanel';
@@ -240,6 +241,96 @@ function ObjectStoreCard({ store }: { store: StorageObjectStore }): JSX.Element 
   );
 }
 
+function RedisCard({ redis }: { redis: StorageRedis }): JSX.Element {
+  const rows = [
+    { label: t('Buffer streams'), bytes: redis.stream_bytes },
+    { label: t('Other keys and overhead'), bytes: redis.other_bytes },
+  ];
+  return (
+    <section className="card" data-testid="storage-redis">
+      <header className="card-header">
+        <div>
+          <h2 className="card-title">Redis</h2>
+          <p className="card-subtitle">
+            {t('{keys} keys, {entries} buffered entries', {
+              keys: formatCount(redis.keys),
+              entries: formatCount(redis.stream_entries),
+            })}
+          </p>
+        </div>
+        <strong className="usage-card-total">{formatBytes(redis.used_bytes)}</strong>
+      </header>
+      {!redis.available ? (
+        <Unavailable error={redis.error} />
+      ) : (
+        <>
+          <table className="data-table usage-table">
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row.label}>
+                  <th scope="row">{row.label}</th>
+                  <td className="usage-num">{formatBytes(row.bytes)}</td>
+                  <td className="usage-bar-cell">
+                    <UsageBar percent={sharePercent(row.bytes, redis.used_bytes)} label={row.label} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <dl className="usage-facts">
+            <div>
+              <dt>{t('Resident set')}</dt>
+              <dd>{formatBytes(redis.rss_bytes)}</dd>
+            </div>
+            <div>
+              <dt>{t('Peak')}</dt>
+              <dd>{formatBytes(redis.peak_bytes)}</dd>
+            </div>
+            <div>
+              <dt>{t('Memory limit')}</dt>
+              <dd>{redis.max_bytes > 0 ? formatBytes(redis.max_bytes) : t('Unlimited')}</dd>
+            </div>
+          </dl>
+          {redis.max_bytes > 0 ? (
+            <UsageBar percent={sharePercent(redis.used_bytes, redis.max_bytes)} label={t('Memory used')} />
+          ) : null}
+          {redis.error ? <p className="muted small">{t('Partial: {error}', { error: redis.error })}</p> : null}
+          {redis.streams.length > 0 ? (
+            <>
+              <h3 className="section-title">{t('Largest streams')}</h3>
+              <table className="data-table usage-table">
+                <thead>
+                  <tr>
+                    <th scope="col">{t('Stream')}</th>
+                    <th scope="col">{t('Entries')}</th>
+                    <th scope="col">{t('Memory')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {redis.streams.slice(0, 5).map((stream) => (
+                    <tr key={`${stream.stream}:${stream.partition}`}>
+                      <td className="mono">
+                        {stream.stream}:{'{'}
+                        {stream.partition}
+                        {'}'}
+                      </td>
+                      <td className="usage-num">{formatCount(stream.entries)}</td>
+                      <td className="usage-num">{formatBytes(stream.bytes)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </>
+          ) : null}
+          <p className="muted small">
+            {t('Redis memory is not attributed to applications: buffer streams mix all of them.')}
+          </p>
+        </>
+      )}
+    </section>
+  );
+}
+
 function AppRow({
   app,
   total,
@@ -405,7 +496,7 @@ export function StoragePage(): JSX.Element {
               testId="storage-total"
               title={t('Total')}
               value={formatBytes(data.totals.total_bytes)}
-              hint={t('Database + object storage')}
+              hint={t('Database + object storage (disk)')}
             />
             <Tile
               testId="storage-total-db"
@@ -419,6 +510,12 @@ export function StoragePage(): JSX.Element {
               value={data.object_store.available ? formatBytes(data.totals.object_store_bytes) : '-'}
               hint={t('Full-fidelity log and span segments')}
             />
+            <Tile
+              testId="storage-total-redis"
+              title="Redis"
+              value={data.redis.available ? formatBytes(data.totals.redis_memory_bytes) : '-'}
+              hint={t('Memory, not included in the total')}
+            />
           </div>
 
           {data.warnings.length > 0 ? (
@@ -430,6 +527,7 @@ export function StoragePage(): JSX.Element {
           <div className="usage-columns">
             <DatabaseCard db={data.database} />
             <ObjectStoreCard store={data.object_store} />
+            <RedisCard redis={data.redis} />
           </div>
 
           <section>

@@ -1141,6 +1141,15 @@ func (a *App) registerStorageUsage(mux *http.ServeMux) error {
 	if a.d.manifest != nil {
 		cfg.Segments = a.d.manifest
 	}
+	if a.redis != nil {
+		// The stream keys come from the naming scheme (no KEYS/SCAN); a node
+		// without the buffer role still reports the instance memory.
+		reader, err := storageusageinfra.NewRedis(a.redis, buffer.StreamRefs(a.keys, a.cfg.Buffer.Partitions))
+		if err != nil {
+			return fmt.Errorf("golog-server: storage usage redis: %w", err)
+		}
+		cfg.Redis = reader
+	}
 	if a.cfg.Storage.IsLocal() {
 		cfg.StoreType = storageusage.StoreLocal
 		cfg.Disk = storageusageinfra.DiskOf(a.cfg.Storage.Local.Dir)

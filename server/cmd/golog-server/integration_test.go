@@ -538,7 +538,7 @@ func TestFullServerEndToEnd(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, status)
 	require.Contains(t, string(body), "NOT_FOUND")
 
-	_, apiKey := prepareData(t, api)
+	appID, apiKey := prepareData(t, api)
 
 	// --- ingest and hot path ---------------------------------------------------
 	now := time.Now()
@@ -614,6 +614,51 @@ func TestFullServerEndToEnd(t *testing.T) {
 	require.Greater(t, infos, 0, "cold path must return INFO records the hot tables do not hold")
 	// Cold and hot must agree on the hot subset.
 	require.GreaterOrEqual(t, len(cold.Items), len(hot.Items))
+
+	// --- Storage usage ---------------------------------------------------------
+	// The flushed segments and the hot rows of the e2e application are
+	// attributed to it; the database always reports its metadata tables.
+	var usage struct {
+		Totals struct {
+			DatabaseBytes    int64 `json:"database_bytes"`
+			ObjectStoreBytes int64 `json:"object_store_bytes"`
+			TotalBytes       int64 `json:"total_bytes"`
+		} `json:"totals"`
+		Database    struct{ Available bool } `json:"database"`
+		ObjectStore struct {
+			Available   bool  `json:"available"`
+			StoredBytes int64 `json:"stored_bytes"`
+		} `json:"object_store"`
+		Redis struct {
+			Available bool  `json:"available"`
+			UsedBytes int64 `json:"used_bytes"`
+		} `json:"redis"`
+		Apps []struct {
+			AppID       string `json:"app_id"`
+			Name        string `json:"name"`
+			ObjectBytes int64  `json:"object_bytes"`
+			Services    []struct {
+				Service string `json:"service"`
+			} `json:"services"`
+		} `json:"apps"`
+	}
+	api.doJSON(http.MethodGet, "/api/v1/storage/usage?refresh=true", testConsoleToken, nil, http.StatusOK, &usage)
+	require.True(t, usage.Database.Available)
+	require.True(t, usage.ObjectStore.Available)
+	require.Positive(t, usage.ObjectStore.StoredBytes, "flushed segments occupy the object store")
+	require.Positive(t, usage.Totals.DatabaseBytes)
+	require.Equal(t, usage.Totals.DatabaseBytes+usage.Totals.ObjectStoreBytes, usage.Totals.TotalBytes)
+	require.True(t, usage.Redis.Available)
+	require.Positive(t, usage.Redis.UsedBytes)
+	var e2eApp bool
+	for _, a := range usage.Apps {
+		if a.AppID == appID {
+			e2eApp = true
+			require.Positive(t, a.ObjectBytes, "segments are attributed to the application")
+			require.NotEmpty(t, a.Services)
+		}
+	}
+	require.True(t, e2eApp, "the e2e application is listed")
 
 	// --- Live Tail SSE ---------------------------------------------------------
 	tailURL := fmt.Sprintf("%s/api/v1/logs/stream?service=%s&level_min=INFO&token=%s",

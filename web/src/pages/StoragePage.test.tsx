@@ -10,7 +10,7 @@ const GB = 1024 ** 3;
 function usage(over: Partial<StorageUsageResponse> = {}): StorageUsageResponse {
   return {
     generated_us: 1_735_689_600_000_000,
-    totals: { database_bytes: 2 * GB, object_store_bytes: 8 * GB, total_bytes: 10 * GB },
+    totals: { database_bytes: 2 * GB, object_store_bytes: 8 * GB, total_bytes: 10 * GB, redis_memory_bytes: 0.5 * GB },
     database: {
       available: true,
       dialect: 'mysql',
@@ -42,6 +42,18 @@ function usage(over: Partial<StorageUsageResponse> = {}): StorageUsageResponse {
       pending_delete_segments: 3,
       logs: { stored_bytes: 6 * GB, raw_bytes: 60 * GB, segments: 30, rows: 1 },
       spans: { stored_bytes: GB, raw_bytes: 10 * GB, segments: 12, rows: 1 },
+    },
+    redis: {
+      available: true,
+      used_bytes: 0.5 * GB,
+      rss_bytes: 0.6 * GB,
+      peak_bytes: 0.7 * GB,
+      max_bytes: 2 * GB,
+      keys: 1234,
+      stream_bytes: 0.4 * GB,
+      stream_entries: 99,
+      other_bytes: 0.1 * GB,
+      streams: [{ stream: 'buf', partition: 3, entries: 99, bytes: 0.4 * GB }],
     },
     apps: [
       {
@@ -138,6 +150,19 @@ describe('StoragePage', () => {
     expect(within(db).getByText('log_hot_20250101')).toBeInTheDocument();
   });
 
+  it('shows Redis memory beside, not inside, the persistent total', async () => {
+    renderApp(['/storage']);
+    expect(await screen.findByTestId('storage-total-redis')).toHaveTextContent('512.0 MB');
+    expect(screen.getByTestId('storage-total')).toHaveTextContent('10.00 GB');
+    const card = screen.getByTestId('storage-redis');
+    expect(within(card).getByText('buf:{3}')).toBeInTheDocument();
+    expect(within(card).getByText('2.00 GB')).toBeInTheDocument(); // memory limit
+    expect(within(card).getByRole('meter', { name: /Memory used|内存已用/ })).toHaveAttribute(
+      'aria-valuenow',
+      '25',
+    );
+  });
+
   it('lists applications and expands their services', async () => {
     renderApp(['/storage']);
     expect(await screen.findByText('acme-mall')).toBeInTheDocument();
@@ -163,13 +188,29 @@ describe('StoragePage', () => {
     stub = stubFetch([
       {
         path: '/api/v1/storage/usage',
-        body: usage({ totals: { database_bytes: 0, object_store_bytes: 0, total_bytes: 3 * GB } }),
+        body: usage({ totals: { database_bytes: 0, object_store_bytes: 0, total_bytes: 3 * GB, redis_memory_bytes: 0 } }),
       },
     ]);
     fireEvent.click(screen.getByRole('button', { name: /Refresh|刷新/ }));
     await waitFor(() => expect(screen.getByTestId('storage-total')).toHaveTextContent('3.00 GB'));
     const refreshCall = stub.calls.find((call) => call.url.pathname === '/api/v1/storage/usage');
     expect(refreshCall?.url.searchParams.get('refresh')).toBe('true');
+  });
+
+  it('degrades the Redis section without touching the others', async () => {
+    stub.restore();
+    const base = usage();
+    stub = stubFetch([
+      {
+        path: '/api/v1/storage/usage',
+        body: usage({ redis: { ...base.redis, available: false, error: 'redis memory unavailable' } }),
+      },
+    ]);
+    renderApp(['/storage']);
+    const card = await screen.findByTestId('storage-redis');
+    expect(within(card).getByRole('alert')).toHaveTextContent(/redis memory unavailable/);
+    expect(screen.getByTestId('storage-total-redis')).toHaveTextContent('-');
+    expect(screen.getByTestId('storage-total')).toHaveTextContent('10.00 GB');
   });
 
   it('degrades a section whose statistics are unavailable', async () => {

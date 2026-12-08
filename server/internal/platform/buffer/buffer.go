@@ -394,6 +394,30 @@ func streamKey(k keyBuilder, stream string, partition int) string {
 	return k.Join(stream, "{"+strconv.Itoa(partition)+"}")
 }
 
+// StreamRef names one stream key of the buffer.
+type StreamRef struct {
+	// Stream is StreamBuf or StreamHot.
+	Stream    string
+	Partition int
+	// Key is the full Redis key.
+	Key string
+}
+
+// StreamRefs lists every stream key the buffer can own for the given key builder
+// and partition count (both streams of every partition; a key that does not
+// exist, e.g. the hot stream without hot_split, is simply absent in Redis). The
+// list is computed from the naming scheme, so callers never need KEYS/SCAN to
+// find the buffer's keys.
+func StreamRefs(k interface{ Join(parts ...string) string }, partitions int) []StreamRef {
+	out := make([]StreamRef, 0, 2*partitions)
+	for p := 0; p < partitions; p++ {
+		for _, stream := range []string{StreamBuf, StreamHot} {
+			out = append(out, StreamRef{Stream: stream, Partition: p, Key: streamKey(k, stream, p)})
+		}
+	}
+	return out
+}
+
 // keyBuilder mirrors redisx.Keys without importing it (keeps this file free of
 // the Redis client type; see redis.go).
 type keyBuilder interface {

@@ -488,6 +488,15 @@ retention:
 - `s3.insecure_skip_verify: true`：跳过 TLS 校验；
 - `http.auth_disabled: true`：关闭控制台鉴权。
 
+### 7.2 查看存储用量
+
+控制台“存储”页（`GET /api/v1/storage/usage`，见 [api.md](api.md) §6.5）显示关系库、对象存储（S3 / 本地目录）与 Redis 内存各用了多少，以及按应用、服务的分布，用于判断保留期（`hot_days` / `cold_days`）和配额是否合适。
+
+- 对象存储数字来自分段清单，是 goLogs 写入对象的精确总量；如果怀疑 bucket 里有清单之外的对象（手工上传、残留的 `dead-letter/`），请用 S3 自身的容量指标核对。
+- 关系库数字是引擎统计信息：刚建表或大批量写入后可能滞后，MySQL 8 默认缓存 24 小时；需要立即刷新时由 DBA 执行 `ANALYZE TABLE`。
+- Redis 部分只执行 `INFO`、`XLEN` 和对已知缓冲流的 `MEMORY USAGE`，不会 `KEYS`/`SCAN`，对大实例也安全；缓冲流大小是抽样估算。`buf:{N}` 持续增长说明消费（chunker/indexer）跟不上，可对照 §5.1 的告警；“其他 key 与开销”变大且实例是共用的，多半是别的业务。
+- 应用级的数据库用量是估算（按行数占比分摊热表大小）；统计热表行数要对每张日表做一次 `GROUP BY service`，所以报告缓存 60 秒，不要用高频轮询代替监控。
+
 ## 8. 容量与扩缩容速查
 
 - Collector：无状态，按 QPS/带宽水平扩容；单节点令牌桶限流，配额跨节点精确（Redis）；

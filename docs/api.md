@@ -284,6 +284,7 @@
 | `GET /ops/chunks?service=&from=&to=` | 查看清单（运维用，需时间窗） |
 | `GET /ops/ddl-plan?days=` | 返回需 DBA 创建/清理的表清单（等价于 `golog-ddl` 输出） |
 | `GET /system/info` | 当前节点的版本、角色、时间与保留/封存参数（见 §6.4） |
+| `GET /storage/usage[?refresh=true]` | 存储用量：关系库（MySQL/GoldenDB/PostgreSQL）与对象存储（S3/本地目录）、Redis 内存各用了多少，以及按应用、服务的分布（见 §6.5） |
 | `GET /healthz`、`/readyz`、`/metrics` | 运维 |
 
 应用 Key 的 JSON 包含 `id`、`app_id`、`prefix`、`status`、`expires_us`（无过期时间为 `null`）、`created_us`、`revoked_us`、`last_used_us`；每个应用同时有效的 Key 最多 5 个，超出时签发返回 400 `INVALID_PARAM`（并发签发也同样成立）。
@@ -343,6 +344,57 @@ msg="access audit: <op>"  op=register application|update application|issue api k
 - `roles`：本节点加载的 `roles`（未启用的角色不会出现，但配置中的 retention/chunker/query 数值仍照常返回）；
 - `server_time_us`：服务端当前时间（UTC 微秒），用于 UI 校准相对时间；
 - `bucket_tz` / `retention` / `query` / `chunker`：直接来自已校验的配置，`*_seconds` 为整数秒。
+
+### 6.5 `GET /storage/usage`
+
+存储用量报告，供控制台“存储”页使用；与其它 `/api/v1` 控制台接口使用同一套 console token 鉴权。结果在服务端缓存 60 秒；`?refresh=true` 强制重算（距上次计算不足 10 秒时仍返回缓存，防止刷新风暴）。所有大小单位为字节。
+
+```json
+{
+  "generated_us": 1735689600000000,
+  "totals": { "database_bytes": 2147483648, "object_store_bytes": 8589934592, "total_bytes": 10737418240,
+             "redis_memory_bytes": 536870912 },
+  "database": {
+    "available": true, "dialect": "mysql",
+    "total_bytes": 2147483648, "data_bytes": 1610612736, "index_bytes": 536870912,
+    "hot_logs":  { "tables": 15, "rows": 1000, "total_bytes": 1610612736 },
+    "hot_spans": { "tables": 15, "rows": 500,  "total_bytes": 429496730 },
+    "meta":      { "tables": 9,  "rows": 80,   "total_bytes": 107374182 },
+    "tables": [ { "name": "log_hot_20250101", "kind": "hot_log", "rows": 1000,
+                  "data_bytes": 1073741824, "index_bytes": 214748364, "total_bytes": 1288490188 } ]
+  },
+  "object_store": {
+    "available": true, "type": "s3",
+    "stored_bytes": 7516192768, "raw_bytes": 75161927680, "segments": 42, "rows": 123456,
+    "pending_delete_bytes": 1073741824, "pending_delete_segments": 3,
+    "logs":  { "stored_bytes": 6442450944, "raw_bytes": 64424509440, "segments": 30, "rows": 100000 },
+    "spans": { "stored_bytes": 1073741824, "raw_bytes": 10737418240, "segments": 12, "rows": 23456 },
+    "disk": { "total_bytes": 500000000000, "free_bytes": 300000000000 }
+  },
+  "redis": {
+    "available": true,
+    "used_bytes": 536870912, "rss_bytes": 644245094, "peak_bytes": 751619276, "max_bytes": 2147483648,
+    "keys": 1234, "stream_bytes": 429496730, "stream_entries": 99, "other_bytes": 107374182,
+    "streams": [ { "stream": "buf", "partition": 3, "entries": 99, "bytes": 429496730 } ]
+  },
+  "apps": [ { "app_id": "1001", "name": "acme-mall",
+              "object_bytes": 6442450944, "pending_delete_bytes": 0, "object_segments": 30,
+              "db_bytes": 1073741824, "total_bytes": 7516192768,
+              "services": [ { "service": "order-svc", "object_bytes": 6442450944, "object_raw_bytes": 64424509440,
+                              "object_segments": 30, "object_rows": 100000, "pending_delete_bytes": 0,
+                              "db_bytes": 1073741824, "db_rows": 800, "total_bytes": 7516192768 } ] } ],
+  "unattributed": { "app_id": "", "name": "", "services": [ ] },
+  "warnings": []
+}
+```
+
+- **关系库（`database`）**：每张表的 `data_length + index_length`（PostgreSQL 为 `pg_table_size` / `pg_indexes_size`）。这是引擎统计信息，行数与大小是**估算值**，可能滞后（MySQL 8 的 `information_schema` 统计默认缓存 24 小时，`information_schema_stats_expiry`）。`hot_logs`/`hot_spans` 是 `log_hot_YYYYMMDD`/`span_hot_YYYYMMDD` 日表，`meta` 是其余全部表（应用、Key、服务目录、`usage_hourly`、`chunk_manifest` 等）。分布式库（GoldenDB）的统计口径以其自身实现为准，不可用时 `available=false`。
+- **对象存储（`object_store`）**：来自分段清单 `chunk_manifest` 的汇总，**不**列举 bucket（对 S3 代价高）。`stored_bytes` 是存活（COMMITTED）对象的实际大小，`raw_bytes` 是压缩前大小；`pending_delete_*` 是已被合并替代、等待 Janitor 宽限期后删除的旧分段。不在清单里的对象（如手工上传、`dead-letter/` 前缀）不计入。本地模式（`storage.type: local`）时 `type=local`，并带 `disk`（所在文件系统的容量与可用空间，仅 Unix）。
+- **Redis（`redis`）**：`used_bytes`/`rss_bytes`/`peak_bytes`/`max_bytes`/`keys` 来自 `INFO memory` 与 `INFO keyspace`（整个实例；Redis Cluster 时对各 master 求和），`max_bytes=0` 表示不限。`streams` 是持久缓冲的 Stream（`buf:{N}`、`hot:{N}`）：key 名由命名规则直接算出，用 `XLEN` 取条目数、`MEMORY USAGE`（默认抽样）取大小，空的/不存在的流跳过——**全程不使用 `KEYS`、`SCAN` 等遍历键空间的命令**。`other_bytes = used_bytes − stream_bytes`，包含去重、配额、Live Tail、租约等键、Redis 自身开销，以及共用该实例的其它业务；这些键不逐个枚举。Redis 是内存而非持久存储：`totals.redis_memory_bytes` 与 `total_bytes`（数据库 + 对象存储）并列，**不**计入后者，也**不**按应用拆分（缓冲流里混合了所有应用的记录）。
+- **按应用/服务（`apps[].services[]`）**：分段与热表行只带服务名、不带应用 id，所以通过服务目录（`service` 表）把服务归到应用。`object_*` 是精确值；`db_bytes` 是**估算**：每张热日表（或热链路表）的大小按该表内各服务的行数占比分摊（行数由 `SELECT service, COUNT(*) … GROUP BY service` 精确统计，结果随报告一起缓存）。应用的 `total_bytes` = 对象存储 + 待删除 + 热表估算，不含共享的 `meta` 表。
+- **`unattributed`**：服务名未在任何应用下注册（例如应用已被清理），或同一服务名注册在多个应用下（`shared_by_apps > 1`）的用量，无法归属，单独列出。
+- 任一部分失败不会让整个请求失败：该部分 `available=false` 且 `error` 给出简短原因（详情只写服务端日志），`totals` 只累计可用部分；Redis 读取失败时 `redis.available=false`（只有流大小失败时保留实例内存并在 `error` 说明）；`warnings` 列出降级原因（`catalog_unavailable`、`hot_table_count_failed`、`hot_tables_truncated`）。
+- 在只有 `query` 角色、没有对象存储的节点上不加载分段清单，`object_store.available=false`。
 
 ## 7. UI 对 API 的使用约定
 

@@ -98,6 +98,34 @@ type Catalog interface {
 	Services(ctx context.Context) ([]ServiceRef, error)
 }
 
+// RedisMemory is the memory of the Redis instance (INFO), summed over the
+// masters of a cluster.
+type RedisMemory struct {
+	UsedBytes int64
+	RSSBytes  int64
+	PeakBytes int64
+	// MaxBytes is maxmemory; 0 means unlimited.
+	MaxBytes int64
+	// Keys is the key count of the whole instance (INFO keyspace).
+	Keys int64
+}
+
+// StreamStat is one buffer stream of the durable buffer.
+type StreamStat struct {
+	Stream    string
+	Partition int
+	Entries   int64
+	// Bytes is MEMORY USAGE (sampled, an estimate).
+	Bytes int64
+}
+
+// Redis reads Redis memory. Implementations must not enumerate the keyspace
+// (KEYS/SCAN): the buffer streams are addressed by their known names.
+type Redis interface {
+	Memory(ctx context.Context) (RedisMemory, error)
+	Streams(ctx context.Context) ([]StreamStat, error)
+}
+
 // DiskStat reports the capacity of the file system holding the local object
 // store; it is nil for S3.
 type DiskStat func() (totalBytes, freeBytes uint64, err error)
@@ -113,6 +141,8 @@ type Config struct {
 	Catalog Catalog
 	// StoreType is StoreS3 or StoreLocal (default StoreS3).
 	StoreType string
+	// Redis reports the Redis memory; nil omits the section.
+	Redis Redis
 	// Disk reports the local store's disk capacity; optional.
 	Disk DiskStat
 	// CacheTTL, MinRefresh and Timeout default to the Default* constants.
@@ -232,6 +262,11 @@ func (s *Service) compute(ctx context.Context, now time.Time) (Report, error) {
 		}
 	}
 
+	rep.Redis = s.redisUsage(ctx)
+	if err := ctx.Err(); err != nil {
+		return Report{}, err
+	}
+
 	apps, svcs, err := s.loadCatalog(ctx)
 	if err != nil {
 		if cerr := ctx.Err(); cerr != nil {
@@ -246,8 +281,45 @@ func (s *Service) compute(ctx context.Context, now time.Time) (Report, error) {
 		DatabaseBytes:    rep.Database.TotalBytes,
 		ObjectStoreBytes: rep.ObjectStore.StoredBytes + rep.ObjectStore.PendingDeleteBytes,
 	}
+	// total_bytes is persistent storage; Redis is memory and reported next to it.
 	rep.Totals.TotalBytes = rep.Totals.DatabaseBytes + rep.Totals.ObjectStoreBytes
+	rep.Totals.RedisMemoryBytes = rep.Redis.UsedBytes
 	return rep, nil
+}
+
+// redisUsage reads the instance memory and the buffer streams. The stream part
+// is optional: if it fails the instance figures still stand.
+func (s *Service) redisUsage(ctx context.Context) RedisUsage {
+	u := RedisUsage{Streams: []StreamUsage{}}
+	if s.cfg.Redis == nil {
+		u.Error = "redis not available on this node"
+		return u
+	}
+	mem, err := s.cfg.Redis.Memory(ctx)
+	if err != nil {
+		s.cfg.Logger.Error("storage usage: redis memory", "err", err)
+		u.Error = "redis memory unavailable"
+		return u
+	}
+	u.Available = true
+	u.UsedBytes, u.RSSBytes, u.PeakBytes = mem.UsedBytes, mem.RSSBytes, mem.PeakBytes
+	u.MaxBytes, u.Keys = mem.MaxBytes, mem.Keys
+	streams, err := s.cfg.Redis.Streams(ctx)
+	if err != nil {
+		s.cfg.Logger.Warn("storage usage: redis streams", "err", err)
+		u.Error = "stream sizes unavailable"
+		return u
+	}
+	for _, st := range streams {
+		u.StreamBytes += st.Bytes
+		u.StreamEntries += st.Entries
+		u.Streams = append(u.Streams, StreamUsage{
+			Stream: st.Stream, Partition: st.Partition, Entries: st.Entries, Bytes: st.Bytes,
+		})
+	}
+	sort.Slice(u.Streams, func(i, j int) bool { return u.Streams[i].Bytes > u.Streams[j].Bytes })
+	u.OtherBytes = max(0, u.UsedBytes-u.StreamBytes)
+	return u
 }
 
 func (s *Service) loadCatalog(ctx context.Context) ([]AppRef, []ServiceRef, error) {

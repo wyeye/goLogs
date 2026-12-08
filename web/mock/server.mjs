@@ -1341,6 +1341,22 @@ function storageUsage(data) {
       database_bytes: dbTotal,
       object_store_bytes: stored + sum('pending_delete_bytes'),
       total_bytes: dbTotal + stored + sum('pending_delete_bytes'),
+      redis_memory_bytes: 180 * 1024 ** 2,
+    },
+    redis: {
+      available: true,
+      used_bytes: 180 * 1024 ** 2,
+      rss_bytes: 210 * 1024 ** 2,
+      peak_bytes: 260 * 1024 ** 2,
+      max_bytes: 1024 ** 3,
+      keys: 5400,
+      stream_bytes: 150 * 1024 ** 2,
+      stream_entries: 42000,
+      other_bytes: 30 * 1024 ** 2,
+      streams: [
+        { stream: 'buf', partition: 3, entries: 5200, bytes: 19 * 1024 ** 2 },
+        { stream: 'buf', partition: 7, entries: 4800, bytes: 17 * 1024 ** 2 },
+      ],
     },
     database: {
       available: true,

@@ -25,7 +25,7 @@
   - **Java**：`golog-core`（零第三方依赖，JDK 8+）、Logback、Log4j2、传统 Log4j 1.x、`javax`/`jakarta` Servlet Filter、Spring Boot 2 & 3 Starter，以及面向传统/非 Boot 项目的单 jar 聚合包 `golog-all`。
   - **Python**：纯标准库核心（`logging.Handler`、`contextvars`、支持 `fork` 多进程安全），可选适配 Flask、Django、FastAPI/Starlette、WSGI 及 `requests`/`httpx`/`aiohttp`。
   - **OpenTelemetry 兼容**：Collector 原生支持 OTLP/HTTP（`/v1/logs`、`/v1/traces`，protobuf 或 JSON），全链路遵循 W3C `traceparent`/`tracestate`。
-- **可离线运行的 Web 控制台**：React 18 + TypeScript + Vite 构建，静态资源全部本地打包、无外部 CDN 依赖；提供日志检索、Live Tail（SSE）、链路瀑布图与跨服务调用拓扑、日志上下文、服务概览与管理台。
+- **可离线运行的 Web 控制台**：React 18 + TypeScript + Vite 构建，静态资源全部本地打包、无外部 CDN 依赖；提供日志检索、Live Tail（SSE）、链路瀑布图与跨服务调用拓扑、日志上下文、服务概览、存储用量（关系库、S3 / 本地磁盘与 Redis 内存各用多少，库与对象存储按应用、服务拆分）与管理台。
 - **面向 Agent 的 MCP 端点（可选）**：`POST /mcp` 提供只读、无状态的 MCP Streamable HTTP 服务，让 AI Agent 以与 Web 控制台完全相同的语义查询日志、上下文、链路、服务与统计，支持按令牌的 service 范围过滤、审计与限流（[docs/mcp.md](docs/mcp.md)）。
 - **生产级护栏**：Go 类型层面强制所有查询必带时间范围（`TimeRange`）、查询窗口与扫描预算控制、按应用限流与日配额、DBA 预建表工具（`golog-ddl`）、死信隔离区以及从 S3 回填缺失热表的 `backfill-hot` 命令。
 

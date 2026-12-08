@@ -379,7 +379,33 @@ export interface SystemInfo {
 export interface StorageTotals {
   database_bytes: number;
   object_store_bytes: number;
+  /** Persistent storage: database + object store. */
   total_bytes: number;
+  /** Redis used_memory, reported beside (not inside) total_bytes. */
+  redis_memory_bytes: number;
+}
+
+export interface StorageRedisStream {
+  stream: 'buf' | 'hot';
+  partition: number;
+  entries: number;
+  bytes: number;
+}
+
+export interface StorageRedis {
+  available: boolean;
+  error?: string;
+  used_bytes: number;
+  rss_bytes: number;
+  peak_bytes: number;
+  /** maxmemory; 0 means unlimited. */
+  max_bytes: number;
+  keys: number;
+  stream_bytes: number;
+  stream_entries: number;
+  /** used - streams: dedupe/quota/tail/lease keys, overhead, other tenants. */
+  other_bytes: number;
+  streams: StorageRedisStream[];
 }
 
 export interface StorageCategory {
@@ -463,6 +489,7 @@ export interface StorageUsageResponse {
   totals: StorageTotals;
   database: StorageDatabase;
   object_store: StorageObjectStore;
+  redis: StorageRedis;
   apps: StorageAppUsage[];
   unattributed: StorageAppUsage;
   warnings: string[];

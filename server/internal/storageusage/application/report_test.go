@@ -49,6 +49,18 @@ func (f fakeSegs) SumSegmentUsage(context.Context) ([]logdomain.SegmentUsage, er
 	return f.rows, f.err
 }
 
+type fakeRedis struct {
+	mem        RedisMemory
+	memErr     error
+	streams    []StreamStat
+	streamsErr error
+}
+
+func (f fakeRedis) Memory(context.Context) (RedisMemory, error) { return f.mem, f.memErr }
+func (f fakeRedis) Streams(context.Context) ([]StreamStat, error) {
+	return f.streams, f.streamsErr
+}
+
 type fakeClock struct{ now time.Time }
 
 func (c *fakeClock) Now() time.Time { return c.now }
@@ -230,4 +242,56 @@ func TestNewValidates(t *testing.T) {
 	require.Error(t, err)
 	_, err = New(Config{Database: &fakeDB{}})
 	require.Error(t, err)
+}
+
+func TestReportRedis(t *testing.T) {
+	cfg, _ := newFixture()
+	cfg.Redis = fakeRedis{
+		mem: RedisMemory{UsedBytes: 1000, RSSBytes: 1500, PeakBytes: 1200, MaxBytes: 4000, Keys: 77},
+		streams: []StreamStat{
+			{Stream: "buf", Partition: 1, Entries: 10, Bytes: 100},
+			{Stream: "buf", Partition: 0, Entries: 30, Bytes: 600},
+		},
+	}
+	svc, err := New(cfg)
+	require.NoError(t, err)
+	rep, err := svc.Report(context.Background(), false)
+	require.NoError(t, err)
+	r := rep.Redis
+	require.True(t, r.Available)
+	require.EqualValues(t, 700, r.StreamBytes)
+	require.EqualValues(t, 40, r.StreamEntries)
+	require.EqualValues(t, 300, r.OtherBytes)
+	require.EqualValues(t, 4000, r.MaxBytes)
+	require.EqualValues(t, 77, r.Keys)
+	require.Equal(t, 0, r.Streams[0].Partition, "largest stream first")
+	// Redis is memory: reported beside, not inside, the persistent total.
+	require.EqualValues(t, 1000, rep.Totals.RedisMemoryBytes)
+	require.Equal(t, rep.Totals.DatabaseBytes+rep.Totals.ObjectStoreBytes, rep.Totals.TotalBytes)
+}
+
+func TestReportRedisDegrades(t *testing.T) {
+	cfg, _ := newFixture()
+	svc, err := New(cfg)
+	require.NoError(t, err)
+	rep, err := svc.Report(context.Background(), false)
+	require.NoError(t, err)
+	require.False(t, rep.Redis.Available, "no Redis configured")
+	require.NotNil(t, rep.Redis.Streams)
+
+	cfg.Redis = fakeRedis{memErr: errors.New("conn refused 10.0.0.1:6379")}
+	svc, _ = New(cfg)
+	rep, err = svc.Report(context.Background(), false)
+	require.NoError(t, err)
+	require.False(t, rep.Redis.Available)
+	require.NotContains(t, rep.Redis.Error, "10.0.0.1")
+
+	// A stream failure keeps the instance figures.
+	cfg.Redis = fakeRedis{mem: RedisMemory{UsedBytes: 500}, streamsErr: errors.New("boom")}
+	svc, _ = New(cfg)
+	rep, err = svc.Report(context.Background(), false)
+	require.NoError(t, err)
+	require.True(t, rep.Redis.Available)
+	require.EqualValues(t, 500, rep.Redis.UsedBytes)
+	require.NotEmpty(t, rep.Redis.Error)
 }

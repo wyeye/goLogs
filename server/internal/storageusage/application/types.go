@@ -9,6 +9,9 @@ type Report struct {
 	Totals      Totals           `json:"totals"`
 	Database    DatabaseUsage    `json:"database"`
 	ObjectStore ObjectStoreUsage `json:"object_store"`
+	// Redis is memory, not persistent storage, and cannot be attributed to
+	// applications (the buffer streams mix every application's records).
+	Redis RedisUsage `json:"redis"`
 	// Apps lists every registered application, largest first.
 	Apps []AppUsage `json:"apps"`
 	// Unattributed is the usage of service names that belong to no or to several
@@ -22,7 +25,11 @@ type Report struct {
 type Totals struct {
 	DatabaseBytes    int64 `json:"database_bytes"`
 	ObjectStoreBytes int64 `json:"object_store_bytes"`
-	TotalBytes       int64 `json:"total_bytes"`
+	// TotalBytes is database + object store (persistent storage only).
+	TotalBytes int64 `json:"total_bytes"`
+	// RedisMemoryBytes is the Redis used_memory, reported next to, not in, the
+	// persistent total.
+	RedisMemoryBytes int64 `json:"redis_memory_bytes"`
 }
 
 // DatabaseUsage is the relational store footprint (engine statistics).
@@ -123,4 +130,38 @@ type ServiceUsage struct {
 	TotalBytes         int64  `json:"total_bytes"`
 	// SharedByApps > 1 means the name is registered under several applications.
 	SharedByApps int `json:"shared_by_apps,omitempty"`
+}
+
+// RedisUsage is the memory footprint of the Redis instance.
+type RedisUsage struct {
+	Available bool   `json:"available"`
+	Error     string `json:"error,omitempty"`
+	// UsedBytes is used_memory of the whole instance (every key, every tenant),
+	// RSSBytes the resident set, PeakBytes the peak, MaxBytes maxmemory (0 =
+	// unlimited).
+	UsedBytes int64 `json:"used_bytes"`
+	RSSBytes  int64 `json:"rss_bytes"`
+	PeakBytes int64 `json:"peak_bytes"`
+	MaxBytes  int64 `json:"max_bytes"`
+	// Keys is the number of keys of the instance.
+	Keys int64 `json:"keys"`
+	// StreamBytes is the sampled size of the durable buffer streams,
+	// StreamEntries their entry count.
+	StreamBytes   int64 `json:"stream_bytes"`
+	StreamEntries int64 `json:"stream_entries"`
+	// OtherBytes is UsedBytes - StreamBytes: dedupe, quota, live-tail and lease
+	// keys, Redis overhead, and any other tenant of a shared instance. It is not
+	// enumerated key by key.
+	OtherBytes int64 `json:"other_bytes"`
+	// Streams lists the non-empty buffer streams, largest first.
+	Streams []StreamUsage `json:"streams"`
+}
+
+// StreamUsage is one buffer stream.
+type StreamUsage struct {
+	// Stream is "buf" (full) or "hot" (WARN+ subset).
+	Stream    string `json:"stream"`
+	Partition int    `json:"partition"`
+	Entries   int64  `json:"entries"`
+	Bytes     int64  `json:"bytes"`
 }

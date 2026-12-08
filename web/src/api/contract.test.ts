@@ -157,6 +157,8 @@ describe('auth + health', () => {
       usage.totals.database_bytes + usage.totals.object_store_bytes,
     );
     expect(['s3', 'local']).toContain(usage.object_store.type);
+    expect(usage.totals.redis_memory_bytes).toBe(usage.redis.used_bytes);
+    expect(usage.redis.stream_bytes + usage.redis.other_bytes).toBe(usage.redis.used_bytes);
     expect(usage.database.total_bytes).toBe(
       usage.database.hot_logs.total_bytes +
         usage.database.hot_spans.total_bytes +
