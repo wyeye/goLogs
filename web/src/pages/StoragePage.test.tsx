@@ -163,6 +163,32 @@ describe('StoragePage', () => {
     );
   });
 
+  it('renders a report whose arrays are null instead of empty', async () => {
+    // Go marshals a nil slice to null; an older server sends that for an empty
+    // degradation list. The page must render, not crash on `.length`.
+    const body = usage();
+    stub.restore();
+    stub = stubFetch([
+      {
+        path: '/api/v1/storage/usage',
+        body: {
+          ...body,
+          warnings: null,
+          apps: null,
+          database: { ...body.database, tables: null },
+          redis: { ...body.redis, streams: null },
+          unattributed: { ...body.unattributed, services: null },
+        },
+      },
+    ]);
+    renderApp(['/storage']);
+    expect(await screen.findByTestId('storage-total')).toHaveTextContent('10.00 GB');
+    // The page rendered: no error boundary, no "partial report" banner.
+    expect(screen.queryByText(/页面出错/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Cannot read properties/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/The report is partial/)).not.toBeInTheDocument();
+  });
+
   it('lists applications and expands their services', async () => {
     renderApp(['/storage']);
     expect(await screen.findByText('acme-mall')).toBeInTheDocument();

@@ -12,6 +12,17 @@ import { LoadingState } from '../components/States';
 import { t } from '../i18n';
 import { formatBytes, formatCount, formatLocalTime, formatUtcTime } from '../lib/time';
 
+/**
+ * `list` returns a JSON array field as an array.
+ *
+ * Go marshals a nil slice to `null`, so an older server (or a degraded section)
+ * can send `null` where the contract says array; reading `.length` on it would
+ * crash the page. Every array read in this page goes through this helper.
+ */
+function list<T>(value: T[] | null | undefined): T[] {
+  return Array.isArray(value) ? value : [];
+}
+
 /** Percentage of `part` in `whole`, clamped to 0..100 (0 when whole is empty). */
 export function sharePercent(part: number, whole: number): number {
   if (!Number.isFinite(part) || !Number.isFinite(whole) || whole <= 0) return 0;
@@ -148,7 +159,7 @@ function DatabaseCard({ db }: { db: StorageDatabase }): JSX.Element {
               </tr>
             </thead>
             <tbody>
-              {db.tables.slice(0, 10).map((table) => (
+              {list(db.tables).slice(0, 10).map((table) => (
                 <tr key={table.name}>
                   <td className="mono">{table.name}</td>
                   <td className="usage-num">{formatCount(table.rows)}</td>
@@ -295,7 +306,7 @@ function RedisCard({ redis }: { redis: StorageRedis }): JSX.Element {
             <UsageBar percent={sharePercent(redis.used_bytes, redis.max_bytes)} label={t('Memory used')} />
           ) : null}
           {redis.error ? <p className="muted small">{t('Partial: {error}', { error: redis.error })}</p> : null}
-          {redis.streams.length > 0 ? (
+          {list(redis.streams).length > 0 ? (
             <>
               <h3 className="section-title">{t('Largest streams')}</h3>
               <table className="data-table usage-table">
@@ -307,7 +318,7 @@ function RedisCard({ redis }: { redis: StorageRedis }): JSX.Element {
                   </tr>
                 </thead>
                 <tbody>
-                  {redis.streams.slice(0, 5).map((stream) => (
+                  {list(redis.streams).slice(0, 5).map((stream) => (
                     <tr key={`${stream.stream}:${stream.partition}`}>
                       <td className="mono">
                         {stream.stream}:{'{'}
@@ -363,7 +374,7 @@ function AppRow({
           </button>{' '}
           {name}
         </td>
-        <td className="usage-num">{app.services.length}</td>
+        <td className="usage-num">{list(app.services).length}</td>
         <td className="usage-num">{formatBytes(app.object_bytes)}</td>
         <td className="usage-num">{formatBytes(app.db_bytes)}</td>
         <td className="usage-num">
@@ -374,7 +385,7 @@ function AppRow({
         </td>
       </tr>
       {expanded
-        ? app.services.map((svc) => (
+        ? list(app.services).map((svc) => (
             <tr key={svc.service} className="expanded-row">
               <td className="mono usage-indent">
                 {svc.service}
@@ -413,7 +424,7 @@ function AppsTable({ data }: { data: StorageUsageResponse }): JSX.Element {
       return next;
     });
   const total = data.totals.total_bytes;
-  const hasUnattributed = data.unattributed.services.length > 0;
+  const hasUnattributed = list(data.unattributed.services).length > 0;
   return (
     <div className="table-wrap">
       <table className="data-table usage-apps-table">
@@ -428,7 +439,7 @@ function AppsTable({ data }: { data: StorageUsageResponse }): JSX.Element {
           </tr>
         </thead>
         <tbody>
-          {data.apps.map((app) => (
+          {list(data.apps).map((app) => (
             <AppRow
               key={app.app_id}
               app={app}
@@ -518,9 +529,9 @@ export function StoragePage(): JSX.Element {
             />
           </div>
 
-          {data.warnings.length > 0 ? (
+          {list(data.warnings).length > 0 ? (
             <p className="muted small" role="status">
-              {t('The report is partial: {warnings}', { warnings: data.warnings.join(', ') })}
+              {t('The report is partial: {warnings}', { warnings: list(data.warnings).join(', ') })}
             </p>
           ) : null}
 

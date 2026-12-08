@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -294,4 +295,25 @@ func TestReportRedisDegrades(t *testing.T) {
 	require.True(t, rep.Redis.Available)
 	require.EqualValues(t, 500, rep.Redis.UsedBytes)
 	require.NotEmpty(t, rep.Redis.Error)
+}
+
+// TestReportWarningsIsAlwaysAnArray guards the JSON contract the console relies
+// on: every documented array must marshal as [] and never as null, otherwise
+// the storage page crashes on `.length` of a healthy (warning-free) report.
+func TestReportWarningsIsAlwaysAnArray(t *testing.T) {
+	cfg, _ := newFixture()
+	svc, err := New(cfg)
+	require.NoError(t, err)
+	rep, err := svc.Report(context.Background(), false)
+	require.NoError(t, err)
+	require.NotNil(t, rep.Warnings)
+	require.Empty(t, rep.Warnings)
+
+	body, err := json.Marshal(rep)
+	require.NoError(t, err)
+	require.Contains(t, string(body), `"warnings":[]`)
+
+	var decoded map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(body, &decoded))
+	require.Equal(t, "[]", string(decoded["warnings"]))
 }

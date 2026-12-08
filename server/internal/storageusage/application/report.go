@@ -219,7 +219,10 @@ func (s *Service) Report(ctx context.Context, refresh bool) (Report, error) {
 // compute builds a fresh report. A failing section degrades to
 // Available=false plus a warning; only a cancelled context fails the call.
 func (s *Service) compute(ctx context.Context, now time.Time) (Report, error) {
-	rep := Report{GeneratedUS: now.UnixMicro()}
+	// Warnings is initialized so every documented array is emitted as [] rather
+	// than null (the console reads .length on it): nil slices marshal to null and
+	// would break the storage page on an empty degradation list.
+	rep := Report{GeneratedUS: now.UnixMicro(), Warnings: []string{}}
 
 	tables, dbErr := s.cfg.Database.TableSizes(ctx)
 	if err := ctx.Err(); err != nil {
