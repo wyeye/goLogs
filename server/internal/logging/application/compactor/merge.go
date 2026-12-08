@@ -25,6 +25,12 @@ type groupKey struct {
 
 // groupRows groups the manifest rows by (kind, service, bucket). The members of
 // every group are ordered by event time so splits are time-contiguous.
+// mergeZstdLevel is the zstd level of merged segments. Merging runs in the
+// background, off the ingest path, so it trades CPU for a better ratio than the
+// level used when a segment is first sealed (glseg.DefaultZstdLevel). 7 maps to
+// klauspost's SpeedBetterCompression tier.
+const mergeZstdLevel = 7
+
 func groupRows(rows []logdomain.ChunkManifest) map[groupKey][]logdomain.ChunkManifest {
 	groups := make(map[groupKey][]logdomain.ChunkManifest)
 	for _, m := range rows {
@@ -166,6 +172,7 @@ func (c *Compactor) mergeSplit(ctx context.Context, kind logdomain.SegmentKind, 
 		BucketStartUS: first.BucketStartUS,
 		SegmentID:     kernel.NewSegmentID(),
 		BlockRawBytes: c.cfg.BlockRawBytes,
+		ZstdLevel:     mergeZstdLevel,
 		CreatedUS:     c.cfg.Clock.Now().UTC().UnixMicro(),
 		MergedFrom:    sourceIDs,
 	}

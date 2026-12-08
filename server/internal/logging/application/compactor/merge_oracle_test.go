@@ -44,6 +44,7 @@ func serialMergeOracle(t *testing.T, st objstore.Store, kind logdomain.SegmentKi
 		BucketStartUS: first.BucketStartUS,
 		SegmentID:     kernel.NewSegmentID(),
 		BlockRawBytes: blockRawBytes,
+		ZstdLevel:     mergeZstdLevel,
 		CreatedUS:     first.CreatedUS,
 		MergedFrom:    ids,
 	}
