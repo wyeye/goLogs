@@ -12,6 +12,8 @@ export const DEFAULT_LOG_LIMIT = 100;
 export interface LogQueryState {
   from_ms: number;
   to_ms: number;
+  /** Application id (decimal string); ''/absent = all applications. */
+  app_id?: string;
   services: string[];
   instance: string;
   level_min: Level;
@@ -26,6 +28,7 @@ export function defaultLogQuery(nowMs: number = Date.now()): LogQueryState {
   return {
     from_ms: nowMs - DEFAULT_WINDOW_MS,
     to_ms: nowMs,
+    app_id: '',
     services: [],
     instance: '',
     level_min: 'DEBUG',
@@ -35,6 +38,12 @@ export function defaultLogQuery(nowMs: number = Date.now()): LogQueryState {
     order: 'desc',
     limit: DEFAULT_LOG_LIMIT,
   };
+}
+
+/** Accept only a positive decimal id (the API rejects anything else). */
+export function parseAppId(raw: string | null): string {
+  const value = (raw ?? '').trim();
+  return /^[1-9]\d*$/.test(value) ? value : '';
 }
 
 function isLevel(value: string | null): value is Level {
@@ -64,6 +73,7 @@ export function parseLogQuery(search: URLSearchParams, nowMs: number = Date.now(
   return {
     from_ms: validRange ? (fromMs as number) : fallback.from_ms,
     to_ms: validRange ? (toMs as number) : fallback.to_ms,
+    app_id: parseAppId(search.get('app_id')),
     services,
     instance: search.get('instance') || '',
     level_min: isLevel(levelRaw) ? levelRaw : 'DEBUG',
@@ -83,6 +93,7 @@ export function logQueryToSearch(state: LogQueryState): URLSearchParams {
   const search = new URLSearchParams();
   search.set('from', String(Math.round(state.from_ms)));
   search.set('to', String(Math.round(state.to_ms)));
+  if (state.app_id) search.set('app_id', state.app_id);
   for (const service of state.services) search.append('service', service);
   if (state.instance) search.set('instance', state.instance);
   if (state.level_min && state.level_min !== 'DEBUG') search.set('level_min', state.level_min);
@@ -99,6 +110,7 @@ export function logQueryApiParams(state: LogQueryState, cursor?: string | null):
   return {
     from: Math.round(state.from_ms),
     to: Math.round(state.to_ms),
+    app_id: state.app_id || undefined,
     service: state.services,
     instance: state.instance || undefined,
     level_min: state.level_min,
@@ -119,6 +131,8 @@ export type TraceSort = 'start_desc' | 'duration_desc';
 export interface TracesQueryState {
   from_ms: number;
   to_ms: number;
+  /** Application id (decimal string); '' = all applications. */
+  app_id: string;
   /** Root (entry) service filter. */
   service: string;
   /** Traces with a span from any of these services (途经服务). */
@@ -133,6 +147,7 @@ export function defaultTracesQuery(nowMs: number = Date.now()): TracesQueryState
   return {
     from_ms: nowMs - 3_600_000,
     to_ms: nowMs,
+    app_id: '',
     service: '',
     involved_services: [],
     name: '',
@@ -159,6 +174,7 @@ export function parseTracesQuery(search: URLSearchParams, nowMs: number = Date.n
   return {
     from_ms: validRange ? (fromMs as number) : fallback.from_ms,
     to_ms: validRange ? (toMs as number) : fallback.to_ms,
+    app_id: parseAppId(search.get('app_id')),
     service: search.get('service') || '',
     involved_services: [
       ...new Set(
@@ -180,6 +196,7 @@ export function tracesQueryToSearch(state: TracesQueryState): URLSearchParams {
   const search = new URLSearchParams();
   search.set('from', String(Math.round(state.from_ms)));
   search.set('to', String(Math.round(state.to_ms)));
+  if (state.app_id) search.set('app_id', state.app_id);
   if (state.service) search.set('service', state.service);
   for (const service of state.involved_services) search.append('involved_service', service);
   if (state.name) search.set('name', state.name);

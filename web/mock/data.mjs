@@ -765,21 +765,21 @@ export function createDataset(opts = {}) {
   // ---- admin data (mutable) ---------------------------------------------
   const apps = [
     {
-      id: 'app-1001',
+      id: '1001',
       name: 'acme-mall',
       status: 'ACTIVE',
       quota: { daily_bytes: 5 * 1024 ** 3, rate_bps: 2 * 1024 * 1024 },
       created_us: nowUs - 40 * 86400e6,
     },
     {
-      id: 'app-1002',
+      id: '1002',
       name: 'acme-admin',
       status: 'ACTIVE',
       quota: { daily_bytes: null, rate_bps: null },
       created_us: nowUs - 120 * 86400e6,
     },
     {
-      id: 'app-1003',
+      id: '1003',
       name: 'legacy-crm',
       status: 'DISABLED',
       quota: { daily_bytes: 1024 ** 3, rate_bps: null },
@@ -787,10 +787,17 @@ export function createDataset(opts = {}) {
     },
   ];
 
+  // Application -> services it reports (mirrors the Catalog service table).
+  const appServices = new Map([
+    ['1001', ['gateway', 'order-svc', 'pay-svc', 'user-svc', 'inventory-svc']],
+    ['1002', ['notification-svc', 'report-svc']],
+    ['1003', ['search-svc']],
+  ]);
+
   const keys = [
     {
       id: 'key-7f3a',
-      app_id: 'app-1001',
+      app_id: '1001',
       prefix: 'gl_prod_7f3a',
       status: 'ACTIVE',
       created_us: nowUs - 30 * 86400e6,
@@ -798,7 +805,7 @@ export function createDataset(opts = {}) {
     },
     {
       id: 'key-91bc',
-      app_id: 'app-1001',
+      app_id: '1001',
       prefix: 'gl_prod_91bc',
       status: 'ACTIVE',
       created_us: nowUs - 10 * 86400e6,
@@ -806,7 +813,7 @@ export function createDataset(opts = {}) {
     },
     {
       id: 'key-2de0',
-      app_id: 'app-1002',
+      app_id: '1002',
       prefix: 'gl_prod_2de0',
       status: 'ACTIVE',
       created_us: nowUs - 60 * 86400e6,
@@ -814,7 +821,7 @@ export function createDataset(opts = {}) {
     },
     {
       id: 'key-55aa',
-      app_id: 'app-1003',
+      app_id: '1003',
       prefix: 'gl_prod_55aa',
       status: 'REVOKED',
       created_us: nowUs - 190 * 86400e6,
@@ -824,7 +831,7 @@ export function createDataset(opts = {}) {
 
   const samplingRules = new Map([
     [
-      'app-1001',
+      '1001',
       [
         {
           id: 'rule-1',
@@ -848,9 +855,9 @@ export function createDataset(opts = {}) {
         },
       ],
     ],
-    ['app-1002', []],
+    ['1002', []],
     [
-      'app-1003',
+      '1003',
       [
         {
           id: 'rule-4',
@@ -867,7 +874,7 @@ export function createDataset(opts = {}) {
     { id: 'rp-global', scope: {}, hot_days: 15, cold_days: 180, hot_min_level: 'WARN' },
     {
       id: 'rp-app-1001',
-      scope: { app_id: 'app-1001' },
+      scope: { app_id: '1001' },
       hot_days: 30,
       cold_days: 90,
       hot_min_level: 'INFO',
@@ -892,6 +899,7 @@ export function createDataset(opts = {}) {
     tracesById,
     usageByService,
     apps,
+    appServices,
     keys,
     samplingRules,
     retentionPolicies,

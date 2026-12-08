@@ -107,6 +107,9 @@ type Deps struct {
 	Catalog CatalogAPI
 	Tail    TailAPI
 	Ops     OpsAPI
+	// Apps resolves the app_id filter of /logs, /traces, /logs/stream and
+	// /services; optional (see AppServicesAPI).
+	Apps AppServicesAPI
 }
 
 // Handler serves the query API endpoints.

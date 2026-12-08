@@ -158,9 +158,38 @@ function addWarning(warnings, warning) {
 
 // ---- logs ----------------------------------------------------------------
 
+/**
+ * `app_id` filter (docs/api.md §3.1 "应用过滤"): expand to the app's services,
+ * intersect with an explicit `service` list; an empty match yields a sentinel
+ * service name so the result is empty instead of unrestricted.
+ */
+const NO_SERVICE = '\u0000none';
+function applyAppFilter(data, sp, services, max) {
+  const raw = (sp.get('app_id') || '').trim();
+  if (!raw) return services;
+  if (!/^[1-9]\d*$/.test(raw)) {
+    throw badRequest('INVALID_PARAM', 'app_id must be a positive integer', { value: raw });
+  }
+  const names = data.appServices.get(raw) ?? [];
+  if (names.length === 0) return [NO_SERVICE];
+  if (services.length === 0) {
+    if (names.length > max) {
+      throw badRequest(
+        'INVALID_PARAM',
+        'the application has more services than one query may name; narrow it with service',
+        { param: 'app_id', services: names.length, max },
+      );
+    }
+    return [...names];
+  }
+  const owned = new Set(names);
+  const kept = services.filter((s) => owned.has(s));
+  return kept.length > 0 ? kept : [NO_SERVICE];
+}
+
 function parseLogFilters(data, url) {
   const sp = url.searchParams;
-  const services = sp
+  let services = sp
     .getAll('service')
     .flatMap((v) => v.split(','))
     .map((s) => s.trim())
@@ -168,6 +197,7 @@ function parseLogFilters(data, url) {
   if (services.length > 10) {
     throw badRequest('INVALID_PARAM', 'at most 10 service values are allowed', { max: 10 });
   }
+  services = applyAppFilter(data, sp, services, 10);
   const levelRaw = sp.get('level_min');
   const level_min = levelRaw ? normalizeLevel(levelRaw) : 'DEBUG';
   if (!level_min) {
@@ -435,13 +465,20 @@ function liveLog(data, service, minLevel, compiled, counter) {
 }
 
 function handleStream(req, res, url, data) {
-  const services = url.searchParams
+  let services = url.searchParams
     .getAll('service')
     .flatMap((v) => v.split(','))
     .map((s) => s.trim())
     .filter(Boolean);
+  if (services.length > 5) {
+    throw badRequest('INVALID_PARAM', 'at most 5 services are allowed for live tail', { max: 5 });
+  }
+  services = applyAppFilter(data, url.searchParams, services, 5);
+  if (services.length === 1 && services[0] === NO_SERVICE) {
+    throw badRequest('INVALID_PARAM', 'the application has no matching service to tail');
+  }
   if (services.length === 0) {
-    throw badRequest('INVALID_PARAM', 'at least one service is required for live tail');
+    throw badRequest('INVALID_PARAM', 'at least one service (or app_id) is required for live tail');
   }
   if (services.length > 5) {
     throw badRequest('INVALID_PARAM', 'at most 5 services are allowed for live tail', { max: 5 });
@@ -659,7 +696,7 @@ function listTraces(data, url) {
       .flatMap((v) => v.split(','))
       .map((s) => s.trim())
       .filter(Boolean);
-  const services = parseServices('service');
+  const services = applyAppFilter(data, sp, parseServices('service'), 10);
   // `involved_service` = traces with a span from ANY of these services; it is
   // ANDed with `service` (root service) when both are given.
   const involvedServices = parseServices('involved_service');
@@ -783,7 +820,12 @@ function requireWindow(data, sp, maxSeconds, path) {
 
 function listServices(data, url) {
   const win = requireWindow(data, url.searchParams, MAX_WINDOW_SECONDS_STATS, 'stats');
-  const items = data.services.map((svc) => {
+  const appRaw = (url.searchParams.get('app_id') || '').trim();
+  if (appRaw && !/^[1-9]\d*$/.test(appRaw)) {
+    throw badRequest('INVALID_PARAM', 'app_id must be a positive integer', { value: appRaw });
+  }
+  const appOwned = appRaw ? new Set(data.appServices.get(appRaw) ?? []) : null;
+  const items = data.services.filter((svc) => !appOwned || appOwned.has(svc.name)).map((svc) => {
     const series = (data.usageByService.get(svc.name) ?? []).filter(
       (u) => u.hour_start_us + 3600e6 > win.from_us && u.hour_start_us < win.to_us,
     );

@@ -57,6 +57,7 @@ export function useSystemInfo() {
 export interface LogSearchParams {
   from_ms: number;
   to_ms: number;
+  app_id?: string;
   services: string[];
   instance?: string;
   level_min: Level;
@@ -71,6 +72,7 @@ export function logSearchParamsFromState(state: LogQueryState): LogSearchParams 
   return {
     from_ms: state.from_ms,
     to_ms: state.to_ms,
+    app_id: state.app_id || undefined,
     services: state.services,
     instance: state.instance || undefined,
     level_min: state.level_min,
@@ -91,6 +93,7 @@ export async function fetchLogs(
     {
       from_ms: params.from_ms,
       to_ms: params.to_ms,
+      app_id: params.app_id || '',
       services: params.services,
       instance: params.instance || '',
       level_min: params.level_min,
@@ -168,12 +171,17 @@ export function useLogContext(
   });
 }
 
-export function useServices(fromMs: number, toMs: number, options: { enabled?: boolean } = {}) {
+export function useServices(
+  fromMs: number,
+  toMs: number,
+  options: { enabled?: boolean; appId?: string } = {},
+) {
+  const appId = options.appId || '';
   return useQuery({
-    queryKey: ['services', fromMs, toMs],
+    queryKey: ['services', fromMs, toMs, appId],
     queryFn: ({ signal }) =>
       apiRequest<ServiceListResponse>('/services', {
-        params: { from: fromMs, to: toMs },
+        params: { from: fromMs, to: toMs, app_id: appId || undefined },
         signal,
       }),
     enabled: (options.enabled ?? true) && fromMs > 0 && toMs > fromMs,
@@ -196,6 +204,8 @@ export function useServiceInstances(name: string, options: { enabled?: boolean }
 export interface TraceListParams {
   from_ms: number;
   to_ms: number;
+  /** Application id; restricts the entry (root) service to that app. */
+  app_id?: string;
   service?: string;
   /** Traces with at least one span from ANY of these services. */
   involved_services?: string[];
@@ -210,6 +220,7 @@ export function traceListApiParams(params: TraceListParams, cursor?: string | nu
   return {
     from: Math.round(params.from_ms),
     to: Math.round(params.to_ms),
+    app_id: params.app_id || undefined,
     service: params.service || undefined,
     involved_service:
       params.involved_services && params.involved_services.length > 0

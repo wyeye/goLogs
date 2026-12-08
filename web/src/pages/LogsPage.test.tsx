@@ -152,6 +152,36 @@ describe('LogsPage', () => {
     expect(second?.get('to')).toBe(String(TO));
   });
 
+  it('filters by application: sends app_id, narrows services and clears the service selection', async () => {
+    const user = userEvent.setup();
+    stub.restore();
+    stub = stubFetch([
+      {
+        path: '/api/v1/apps',
+        body: {
+          items: [
+            { id: '7', name: 'billing', status: 'ACTIVE', quota: {}, created_us: 1, keys: [] },
+            { id: '8', name: 'orders', status: 'ACTIVE', quota: {}, created_us: 1, keys: [] },
+          ],
+        },
+      },
+      { path: '/api/v1/services', body: servicesResponse },
+      { path: '/api/v1/logs', body: page2 },
+    ]);
+    renderApp([`/logs?from=${FROM}&to=${TO}&service=order-svc`]);
+    await screen.findByText('third-page-log');
+
+    await user.selectOptions(await screen.findByLabelText(t('Application')), '7');
+
+    await waitFor(() => {
+      const last = logCalls().at(-1)?.url.searchParams;
+      expect(last?.get('app_id')).toBe('7');
+      expect(last?.getAll('service')).toEqual([]);
+    });
+    const serviceCalls = stub.calls.filter((call) => call.url.pathname === '/api/v1/services');
+    expect(serviceCalls.at(-1)?.url.searchParams.get('app_id')).toBe('7');
+  });
+
   it('does not auto-fetch every page when the paging sentinel is visible', async () => {
     // Replace the fetch stub first: stub.fetch.restore() would also drop the
     // IntersectionObserver stub if that were installed before it.

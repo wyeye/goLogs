@@ -85,6 +85,8 @@ export const zh: Record<string, string> = {
   // ---- log search ----
   'Services filter': '服务',
   'All services': '全部服务',
+  'All applications': '全部应用',
+  'Application': '应用',
   'Select services': '选择服务',
   'Search services': '搜索服务',
   'Level': '级别',

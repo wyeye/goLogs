@@ -14,9 +14,18 @@ func (h *Handler) listServices(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, aerr)
 		return
 	}
+	appID, aerr := queryparams.ParseAppID(r.URL.Query())
+	if aerr != nil {
+		h.writeError(w, r, aerr)
+		return
+	}
+	var appFilter *int64
+	if appID != 0 {
+		appFilter = &appID
+	}
 	ctx, cancel := h.requestContext(r)
 	defer cancel()
-	resp, err := h.deps.Catalog.ListServices(ctx, rng, nil)
+	resp, err := h.deps.Catalog.ListServices(ctx, rng, appFilter)
 	if err != nil {
 		h.writeError(w, r, h.mapError(err))
 		return

@@ -105,6 +105,7 @@ func (h *Handler) searchLogsTool() *tool {
 			"from":      timeProp("Window start (inclusive): RFC3339 with offset or epoch milliseconds."),
 			"to":        timeProp("Window end (exclusive): RFC3339 with offset or epoch milliseconds."),
 			"service":   arrayProp("Exact service names (OR, max 10). Omit only when the token scope names at most 10 services; without it the whole scope is searched.", 10),
+			"app_id":    stringProp("Application id (decimal string). Expands to the services of that application, like the page API (intersected with service when both are given); an application with more than 10 services needs service to narrow it."),
 			"instance":  stringProp("Exact instance name."),
 			"level_min": enumProp("Minimum level (default DEBUG). level_min >= WARN uses the complete hot path; any lower level reads S3 segments.", "DEBUG", "INFO", "WARN", "ERROR", "FATAL"),
 			"q": stringProp("Keyword expression: `timeout order` = all tokens (AND), `\"query timed out\"` = phrase, " +
@@ -117,7 +118,7 @@ func (h *Handler) searchLogsTool() *tool {
 			"cursor":   stringProp("next_cursor of the previous page. Cursors expire after 15 minutes and must be used with the same filters."),
 		}, "from", "to"),
 		args: []argSpec{
-			{"from", argTime}, {"to", argTime}, {"service", argStrings}, {"instance", argString},
+			{"from", argTime}, {"to", argTime}, {"app_id", argScalar}, {"service", argStrings}, {"instance", argString},
 			{"level_min", argString}, {"q", argString}, {"trace_id", argString}, {"span_id", argString},
 			{"order", argString}, {"limit", argInt}, {"cursor", argString},
 		},
@@ -127,6 +128,14 @@ func (h *Handler) searchLogsTool() *tool {
 			if aerr != nil {
 				return nil, aerr
 			}
+			services, empty, aerr := h.expandAppFilter(ctx, v, req.Services, queryparams.MaxServeServices)
+			if aerr != nil {
+				return nil, aerr
+			}
+			if empty {
+				return queryapp.EmptyLogsResponse(req.Range), nil
+			}
+			req.Services = services
 			resp, err := h.deps.Logs.Search(ctx, req)
 			if err != nil {
 				return nil, queryerror.Map(err)
@@ -228,6 +237,7 @@ func (h *Handler) searchTracesTool() *tool {
 			"from":    timeProp("Window start (inclusive): RFC3339 with offset or epoch milliseconds."),
 			"to":      timeProp("Window end (exclusive): RFC3339 with offset or epoch milliseconds."),
 			"service": arrayProp("Root-span service names (OR, max 10).", 10),
+			"app_id":  stringProp("Application id (decimal string). Limits the root-span service to that application (same rules as search_logs); involved_service is not affected."),
 			"involved_service": arrayProp("Keep traces with at least one span of any listed service in the "+
 				"window (OR, max 10; ANDed with service). Without service the token scope is used as the "+
 				"root-span filter.", 10),
@@ -239,7 +249,7 @@ func (h *Handler) searchTracesTool() *tool {
 			"cursor":          stringProp("next_cursor of the previous page."),
 		}, "from", "to"),
 		args: []argSpec{
-			{"from", argTime}, {"to", argTime}, {"service", argStrings}, {"involved_service", argStrings},
+			{"from", argTime}, {"to", argTime}, {"app_id", argScalar}, {"service", argStrings}, {"involved_service", argStrings},
 			{"name", argString}, {"status", argString}, {"min_duration_ms", argInt},
 			{"sort", argString}, {"limit", argInt}, {"cursor", argString},
 		},
@@ -249,6 +259,14 @@ func (h *Handler) searchTracesTool() *tool {
 			if aerr != nil {
 				return nil, aerr
 			}
+			services, empty, aerr := h.expandAppFilter(ctx, v, req.Services, queryparams.MaxTraceServices)
+			if aerr != nil {
+				return nil, aerr
+			}
+			if empty {
+				return queryapp.EmptyTracesResponse(req.Range), nil
+			}
+			req.Services = services
 			resp, err := h.deps.Traces.List(ctx, req)
 			if err != nil {
 				return nil, queryerror.Map(err)
@@ -298,16 +316,25 @@ func (h *Handler) listServicesTool() *tool {
 			"(mirrors GET /api/v1/services, window at most 31d from usage_hourly). Only services in the token scope " +
 			"are returned.",
 		schema: objectSchema(map[string]any{
-			"from": timeProp("Window start (inclusive): RFC3339 with offset or epoch milliseconds."),
-			"to":   timeProp("Window end (exclusive): RFC3339 with offset or epoch milliseconds."),
+			"from":   timeProp("Window start (inclusive): RFC3339 with offset or epoch milliseconds."),
+			"to":     timeProp("Window end (exclusive): RFC3339 with offset or epoch milliseconds."),
+			"app_id": stringProp("Application id (decimal string). Only list the services of that application."),
 		}, "from", "to"),
-		args: []argSpec{{"from", argTime}, {"to", argTime}},
+		args: []argSpec{{"from", argTime}, {"to", argTime}, {"app_id", argScalar}},
 		call: func(h *Handler, ctx context.Context, v url.Values) (any, *queryerror.Error) {
 			rng, aerr := queryparams.ParseRange(v)
 			if aerr != nil {
 				return nil, aerr
 			}
-			resp, err := h.deps.Catalog.ListServices(ctx, rng, nil)
+			appID, aerr := queryparams.ParseAppID(v)
+			if aerr != nil {
+				return nil, aerr
+			}
+			var appFilter *int64
+			if appID != 0 {
+				appFilter = &appID
+			}
+			resp, err := h.deps.Catalog.ListServices(ctx, rng, appFilter)
 			if err != nil {
 				return nil, queryerror.Map(err)
 			}
@@ -527,4 +554,16 @@ func arrayProp(desc string, maxItems int) map[string]any {
 // enumProp is a string with an enum.
 func enumProp(desc string, values ...string) map[string]any {
 	return map[string]any{"type": "string", "description": desc, "enum": values}
+}
+
+// expandAppFilter applies the optional app_id argument to an explicit service
+// list with the same implementation as the page API. The resulting services go
+// through the (scope-decorated) use case like any explicit `service`, so a
+// scoped token is checked exactly as if it had named those services itself.
+func (h *Handler) expandAppFilter(ctx context.Context, v url.Values, services []string, max int) ([]string, bool, *queryerror.Error) {
+	appID, aerr := queryparams.ParseAppID(v)
+	if aerr != nil {
+		return nil, false, aerr
+	}
+	return queryparams.ResolveAppFilter(ctx, h.deps.Apps, appID, services, max)
 }

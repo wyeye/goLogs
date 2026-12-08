@@ -30,6 +30,7 @@ import (
 	"github.com/wyeye/goLogs/server/internal/platform/httpx"
 	"github.com/wyeye/goLogs/server/internal/query/application/scope"
 	queryhttp "github.com/wyeye/goLogs/server/internal/query/interfaces/http"
+	"github.com/wyeye/goLogs/server/internal/query/interfaces/queryparams"
 	"github.com/wyeye/goLogs/server/pkg/kernel"
 )
 
@@ -110,6 +111,10 @@ type Deps struct {
 	Logs    queryhttp.LogsAPI
 	Traces  queryhttp.TracesAPI
 	Catalog queryhttp.CatalogAPI
+	// Apps expands the app_id argument of search_logs and search_traces into
+	// service names, exactly like the page API (optional: without it app_id
+	// answers BACKEND_UNAVAILABLE).
+	Apps queryparams.AppServices
 }
 
 // The service-scope decorators implement exactly the page use-case interfaces,

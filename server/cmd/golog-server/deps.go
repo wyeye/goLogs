@@ -724,7 +724,12 @@ func (a *App) buildQuery() error {
 			Version:         a.opts.Version,
 			Logger:          a.log,
 			Clock:           clock,
-		}, querymcp.Deps{Logs: pageLogs, Traces: pageTraces, Catalog: pageCatalog})
+		}, querymcp.Deps{
+			Logs:    pageLogs,
+			Traces:  pageTraces,
+			Catalog: pageCatalog,
+			Apps:    appServices{repo: a.d.serviceRepo},
+		})
 		if err != nil {
 			return fmt.Errorf("golog-server: mcp handler: %w", err)
 		}
@@ -749,6 +754,7 @@ func (a *App) buildQuery() error {
 		Catalog: pageCatalog,
 		Tail:    tailAPI,
 		Ops:     ops,
+		Apps:    appServices{repo: a.d.serviceRepo},
 	})
 	if err != nil {
 		return fmt.Errorf("golog-server: query http handler: %w", err)

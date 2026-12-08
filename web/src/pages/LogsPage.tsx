@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useNavigate, useOutlet, useSearchParams } from 'react-router-dom';
-import { logSearchParamsFromState, useLogs, useServices } from '../api/hooks';
+import { logSearchParamsFromState, useApps, useLogs, useServices } from '../api/hooks';
 import {
   LEVELS,
   defaultLogQuery,
@@ -39,7 +39,9 @@ export function LogsPage(): JSX.Element {
   const state = useMemo(() => parseLogQuery(searchParams), [searchParams]);
   const params = useMemo(() => logSearchParamsFromState(state), [state]);
   const logsQuery = useLogs(params);
-  const servicesQuery = useServices(state.from_ms, state.to_ms);
+  const appId = state.app_id ?? '';
+  const servicesQuery = useServices(state.from_ms, state.to_ms, { appId });
+  const appsQuery = useApps();
 
   const [activeQuick, setActiveQuick] = useState<QuickRange | null>(null);
   const [keywordDraft, setKeywordDraft] = useState(state.q);
@@ -65,6 +67,15 @@ export function LogsPage(): JSX.Element {
       next.set('to', String(Math.round(toMs)));
       next.delete('cursor');
       next.delete('focus');
+    });
+  };
+
+  const applyApp = (appId: string): void => {
+    updateSearch((next) => {
+      if (appId) next.set('app_id', appId);
+      else next.delete('app_id');
+      // Selected services may not belong to the new application.
+      next.delete('service');
     });
   };
 
@@ -96,6 +107,15 @@ export function LogsPage(): JSX.Element {
     setSearchParams(logQueryToSearch(defaultLogQuery()));
   };
 
+  const appOptions = useMemo(() => {
+    const items = (appsQuery.data?.items ?? []).map((app) => ({ value: app.id, label: app.name }));
+    // Keep an app id from the URL that is not (yet) in the list so it round-trips.
+    if (appId && !items.some((item) => item.value === appId)) {
+      items.push({ value: appId, label: `#${appId}` });
+    }
+    return [{ value: '', label: t('All applications') }, ...items];
+  }, [appsQuery.data, appId]);
+
   const serviceOptions = useMemo(() => {
     const names = new Set((servicesQuery.data?.items ?? []).map((item) => item.name));
     for (const service of state.services) names.add(service);
@@ -110,6 +130,7 @@ export function LogsPage(): JSX.Element {
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
 
   const activeFilterCount =
+    (state.app_id ? 1 : 0) +
     (state.services.length > 0 ? 1 : 0) +
     (state.level_min !== 'DEBUG' ? 1 : 0) +
     (state.q ? 1 : 0) +
@@ -224,6 +245,12 @@ export function LogsPage(): JSX.Element {
       </header>
 
       <CollapsibleFilters activeCount={activeFilterCount} onSubmit={submitFilters}>
+        <SelectField
+          label={t('Application')}
+          value={appId}
+          options={appOptions}
+          onChange={applyApp}
+        />
         <MultiSelect
           label={t('Services filter')}
           options={serviceOptions}

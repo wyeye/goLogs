@@ -10,6 +10,7 @@
 package queryparams
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -435,4 +436,86 @@ func ParsePointHints(v url.Values) (string, int64, *queryerror.Error) {
 			map[string]any{"value": raw, "min": minEpochUS, "max": maxEpochUS})
 	}
 	return service, tsUS, nil
+}
+
+// ParseAppID parses the optional `app_id` filter: a positive decimal int64 (the
+// API renders app ids as decimal strings). It returns 0 when the parameter is
+// absent or blank.
+func ParseAppID(v url.Values) (int64, *queryerror.Error) {
+	raw := strings.TrimSpace(v.Get("app_id"))
+	if raw == "" {
+		return 0, nil
+	}
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || id <= 0 {
+		return 0, queryerror.InvalidParam("app_id", "app_id must be a positive integer",
+			map[string]any{"value": raw})
+	}
+	return id, nil
+}
+
+// AppServices resolves the services reported by one application. Log and span
+// records carry no application id, so the app_id filter is always expanded to
+// the service names the Catalog registered under that application.
+type AppServices interface {
+	// ServiceNames returns the distinct service names of appID (sorted). An
+	// unknown application yields an empty list.
+	ServiceNames(ctx context.Context, appID int64) ([]string, error)
+}
+
+// ResolveAppFilter is the single implementation of the app_id filter, shared by
+// the page API and the MCP tools so both return identical results. appID == 0
+// (no filter) returns services unchanged; apps == nil answers 503
+// BACKEND_UNAVAILABLE. See ExpandAppServices for the semantics and the meaning
+// of empty.
+func ResolveAppFilter(ctx context.Context, apps AppServices, appID int64, services []string, max int) (out []string, empty bool, aerr *queryerror.Error) {
+	if appID == 0 {
+		return services, false, nil
+	}
+	if apps == nil {
+		return nil, false, &queryerror.Error{
+			Status:  http.StatusServiceUnavailable,
+			Code:    httpx.CodeBackendUnavailable,
+			Message: "application filter is not available on this node",
+		}
+	}
+	names, err := apps.ServiceNames(ctx, appID)
+	if err != nil {
+		return nil, false, queryerror.Map(err)
+	}
+	return ExpandAppServices(appID, names, services, max)
+}
+
+// ExpandAppServices applies an application's service names to an explicit
+// `service` list:
+//
+//   - no explicit services: all of names (an error when there are more than max,
+//     so the filter never silently widens or truncates);
+//   - explicit services: those that are in names (intersection).
+//
+// empty=true means the filter matches no service at all; the caller must answer
+// with an empty result instead of querying with an empty (= unrestricted)
+// service list.
+func ExpandAppServices(appID int64, names, services []string, max int) (out []string, empty bool, aerr *queryerror.Error) {
+	if len(names) == 0 {
+		return nil, true, nil
+	}
+	if len(services) == 0 {
+		if len(names) > max {
+			return nil, false, queryerror.InvalidParam("app_id",
+				"the application has more services than one query may name; narrow it with service",
+				map[string]any{"app_id": strconv.FormatInt(appID, 10), "services": len(names), "max": max})
+		}
+		return names, false, nil
+	}
+	owned := make(map[string]struct{}, len(names))
+	for _, n := range names {
+		owned[n] = struct{}{}
+	}
+	for _, s := range services {
+		if _, ok := owned[s]; ok {
+			out = append(out, s)
+		}
+	}
+	return out, len(out) == 0, nil
 }

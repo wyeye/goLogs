@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { useServices, useTraces, type TraceListParams } from '../api/hooks';
+import { useApps, useServices, useTraces, type TraceListParams } from '../api/hooks';
 import { parseTracesQuery } from '../api/params';
 import type { SpanStatus, TraceSummary } from '../api/types';
 import { ApiErrorPanel } from '../components/ApiErrorPanel';
@@ -30,6 +30,7 @@ export function TracesPage(): JSX.Element {
   const params: TraceListParams = {
     from_ms: state.from_ms,
     to_ms: state.to_ms,
+    app_id: state.app_id || undefined,
     service: state.service || undefined,
     involved_services: state.involved_services.length > 0 ? state.involved_services : undefined,
     name: state.name || undefined,
@@ -38,7 +39,16 @@ export function TracesPage(): JSX.Element {
     sort: state.sort,
   };
   const tracesQuery = useTraces(params);
-  const servicesQuery = useServices(state.from_ms, state.to_ms);
+  const servicesQuery = useServices(state.from_ms, state.to_ms, { appId: state.app_id });
+  const appsQuery = useApps();
+
+  const appOptions = useMemo(() => {
+    const items = (appsQuery.data?.items ?? []).map((app) => ({ value: app.id, label: app.name }));
+    if (state.app_id && !items.some((item) => item.value === state.app_id)) {
+      items.push({ value: state.app_id, label: `#${state.app_id}` });
+    }
+    return [{ value: '', label: t('All applications') }, ...items];
+  }, [appsQuery.data, state.app_id]);
 
   const serviceOptions = useMemo(
     () => [
@@ -89,6 +99,7 @@ export function TracesPage(): JSX.Element {
   const items = pages.flatMap((page) => page.items);
   const lastPage = pages[pages.length - 1];
   const activeFilterCount =
+    (state.app_id ? 1 : 0) +
     (state.service ? 1 : 0) +
     (state.involved_services.length > 0 ? 1 : 0) +
     (state.name ? 1 : 0) +
@@ -131,6 +142,19 @@ export function TracesPage(): JSX.Element {
       </header>
 
       <CollapsibleFilters activeCount={activeFilterCount} onSubmit={submit}>
+        <SelectField
+          label={t('Application')}
+          value={state.app_id}
+          options={appOptions}
+          onChange={(appId) =>
+            update((next) => {
+              if (appId) next.set('app_id', appId);
+              else next.delete('app_id');
+              // The entry service may not belong to the new application.
+              next.delete('service');
+            })
+          }
+        />
         <SelectField
           label={t('Entry service')}
           value={state.service}

@@ -50,9 +50,29 @@ func (h *Handler) streamLogs(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, aerr)
 		return
 	}
+	appID, aerr := queryparams.ParseAppID(q)
+	if aerr != nil {
+		h.writeError(w, r, aerr)
+		return
+	}
+	if appID != 0 {
+		appCtx, cancelApp := h.requestContext(r)
+		var empty bool
+		services, empty, aerr = h.resolveAppServices(appCtx, appID, services, MaxStreamServices)
+		cancelApp()
+		if aerr != nil {
+			h.writeError(w, r, aerr)
+			return
+		}
+		if empty {
+			h.writeError(w, r, invalidParam("app_id",
+				"the application has no matching service to tail", nil))
+			return
+		}
+	}
 	if len(services) == 0 {
 		h.writeError(w, r, invalidParam("service",
-			"at least one service is required for live tail", nil))
+			"at least one service (or app_id) is required for live tail", nil))
 		return
 	}
 	levelMin, aerr := queryparams.ParseLevel("level_min", q.Get("level_min"), 0)

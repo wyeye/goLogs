@@ -68,12 +68,12 @@ JSON-RPC 错误码仅用于**协议级**问题：
 
 | 工具 | 页面接口 | 参数 |
 |---|---|---|
-| `search_logs` | `GET /api/v1/logs` | `from`,`to`（必填）、`service[]`(≤10)、`instance`、`level_min`、`q`、`trace_id`、`span_id`、`order`、`limit`、`cursor` |
+| `search_logs` | `GET /api/v1/logs` | `from`,`to`（必填）、`app_id`、`service[]`(≤10)、`instance`、`level_min`、`q`、`trace_id`、`span_id`、`order`、`limit`、`cursor` |
 | `get_log` | `GET /api/v1/logs/{id}` | `id`（必填）、`service`、`ts_us` |
 | `get_log_context` | `GET /api/v1/logs/{id}/context` | `id`（必填）、`service`、`ts_us`、`before`、`after`、`scope` |
-| `search_traces` | `GET /api/v1/traces` | `from`,`to`（必填）、`service[]`、`involved_service[]`、`name`、`status`、`min_duration_ms`、`sort`、`limit`、`cursor` |
+| `search_traces` | `GET /api/v1/traces` | `from`,`to`（必填）、`app_id`、`service[]`、`involved_service[]`、`name`、`status`、`min_duration_ms`、`sort`、`limit`、`cursor` |
 | `get_trace` | `GET /api/v1/traces/{trace_id}` | `trace_id`,`from`,`to`（必填） |
-| `list_services` | `GET /api/v1/services` | `from`,`to`（必填） |
+| `list_services` | `GET /api/v1/services` | `from`,`to`（必填）、`app_id` |
 | `list_service_instances` | `GET /api/v1/services/{name}/instances` | `name`（必填） |
 | `stats_overview` | `GET /api/v1/stats/overview` | `from`,`to`（必填）、`service`、`step`（仅 `1h`） |
 | `get_server_time` | ——（唯一新增） | 无 |
@@ -81,6 +81,17 @@ JSON-RPC 错误码仅用于**协议级**问题：
 各工具的 `description` 写明了热/冷窗口差异（热表 WARN+ 即时完整；冷路径每次 ≤24h，无 `service` 时
 ≤6h）与 `recent_gap` 的含义：窗口包含最近约 5 分钟时可能出现 `warnings:["recent_gap"]`，该区间内
 低于 `recent_gap.min_level` 的记录可能尚未进入 S3。
+
+### 3.0 应用过滤（`app_id`）
+
+`search_logs`、`search_traces`、`list_services` 支持可选的 `app_id`（十进制字符串或整数）。解析与展开
+使用与页面接口**同一份实现**（`queryparams.ResolveAppFilter`），结果与页面一致，规则见 `docs/api.md`
+§3.1「应用过滤」：`app_id` 展开为该应用在 Catalog 中登记的服务，与 `service` 同时给出时取交集，应用无服务
+时返回空结果，服务数超过 10 且未用 `service` 收窄时返回 `400 INVALID_PARAM`；`list_services` 只列出该应用的
+服务。
+
+展开后的服务名与显式传入的 `service` 一样经过 §4.2 的范围校验，因此对受限 token，应用里含范围外服务时
+返回 `403 FORBIDDEN_SERVICE`（用 `service` 收窄到范围内即可），MCP 没有额外的特殊处理。
 
 ### 3.1 MCP 特有的三处差异
 

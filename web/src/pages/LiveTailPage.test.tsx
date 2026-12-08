@@ -77,4 +77,27 @@ describe('LiveTailPage', () => {
     expect(source.url).not.toContain('token=');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
+
+  it('narrows the service options to the selected application', async () => {
+    const user = userEvent.setup();
+    stub.restore();
+    stub = stubFetch([
+      {
+        path: '/api/v1/apps',
+        body: {
+          items: [{ id: '7', name: 'billing', status: 'ACTIVE', quota: {}, created_us: 1, keys: [] }],
+        },
+      },
+      { path: '/api/v1/services', body: servicesResponse },
+    ]);
+    renderApp(['/logs/live']);
+
+    await screen.findByRole('option', { name: 'billing' });
+    await user.selectOptions(screen.getByLabelText(t('Application')), '7');
+
+    await waitFor(() => {
+      const calls = stub.calls.filter((call) => call.url.pathname === '/api/v1/services');
+      expect(calls.at(-1)?.url.searchParams.get('app_id')).toBe('7');
+    });
+  });
 });

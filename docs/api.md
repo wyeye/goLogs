@@ -68,6 +68,7 @@
 |---|---|---|
 | `from`, `to` | 是 | 时间窗 |
 | `service` | 否 | 精确匹配；可重复传多个（OR，≤10） |
+| `app_id` | 否 | 应用 ID（十进制正整数）。展开为该应用在 Catalog 中登记的服务集合；与 `service` 同时给出时取交集。详见下方「应用过滤」 |
 | `instance` | 否 | 精确匹配 |
 | `level_min` | 否 | `DEBUG`~`FATAL`，默认 `DEBUG` |
 | `q` | 否 | 关键字，语法见 §3.2 |
@@ -76,6 +77,14 @@
 | `order` | 否 | `desc`（默认）/ `asc` |
 | `limit` | 否 | 1~1000，默认 100（有效上限 = `min(query.max_limit, 1000)`；`/traces` 相同） |
 | `cursor` | 否 | 上一页返回的 `next_cursor` |
+
+**应用过滤（`app_id`，`/logs`、`/traces`、`/logs/stream` 通用）**：日志与 span 记录本身不带应用 ID，因此 `app_id` 由服务端展开为该应用名下的服务名后再查询（等价于传入这些 `service`）。
+
+- 只给 `app_id`：使用该应用的全部服务；若服务数超过该接口的 `service` 上限（日志/链路 10、Live Tail 5），返回 400 `INVALID_PARAM`（`details.param=app_id`），需用 `service` 收窄，不会静默截断。
+- 同时给 `service`：只保留属于该应用的服务；交集为空时 `/logs`、`/traces` 返回空 `items`（不会退化为“全部服务”），`/logs/stream` 返回 400。
+- 应用不存在或尚无服务：同样视为空结果。
+- 不同应用下存在同名服务时，日志层无法区分归属，过滤结果包含该服务名的全部日志（并集语义，与 MCP 作用域一致）。
+- `app_id` 非正整数：400 `INVALID_PARAM`。
 
 响应：
 
@@ -151,7 +160,8 @@
 
 | 参数 | 说明 |
 |---|---|
-| `service`（必填，可重复，≤5） | 限定服务，避免全量推送 |
+| `service`（可重复，≤5；与 `app_id` 至少给一个） | 限定服务，避免全量推送 |
+| `app_id` | 展开为该应用的服务，语义同 §3.1「应用过滤」；服务数 >5 时需用 `service` 收窄 |
 | `level_min` | 默认 INFO |
 | `q` | 同 §3.2（不含 `contains:`） |
 
@@ -175,6 +185,7 @@
 |---|---|---|
 | `from`, `to` | 是 | 窗口 ≤7d |
 | `service` | 否 | **根 span** 所属服务（可重复，OR，≤10 个） |
+| `app_id` | 否 | 应用 ID，限定根 span 服务属于该应用；语义同 §3.1「应用过滤」（不影响 `involved_service`） |
 | `involved_service` | 否 | 窗口内**任一 span** 属于所列服务（可重复且可用逗号分隔，OR，≤10 个） |
 | `name` | 否 | span 名称前缀 |
 | `status` | 否 | 根 span 状态 `ERROR`/`OK`/`UNSET` |
@@ -258,7 +269,7 @@
 
 | 接口 | 说明 |
 |---|---|
-| `GET /services?from=&to=` | 服务列表 + 窗口内日志量/错误数/最近上报时间（来自 `usage_hourly`，窗口 ≤31d） |
+| `GET /services?from=&to=[&app_id=]` | 服务列表（可选 `app_id` 只列该应用的服务） + 窗口内日志量/错误数/最近上报时间（来自 `usage_hourly`，窗口 ≤31d） |
 | `GET /services/{name}/instances` | 实例列表（版本、语言、SDK、最近上报） |
 | `GET /stats/overview?from=&to=&service=&step=` | 按小时（`step=1h`）的日志量、字节、WARN/ERROR 数时间序列 |
 

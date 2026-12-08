@@ -23,6 +23,21 @@ func (h *Handler) searchLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := h.requestContext(r)
 	defer cancel()
+	appID, aerr := queryparams.ParseAppID(r.URL.Query())
+	if aerr != nil {
+		h.writeError(w, r, aerr)
+		return
+	}
+	services, empty, aerr := h.resolveAppServices(ctx, appID, req.Services, MaxServeServices)
+	if aerr != nil {
+		h.writeError(w, r, aerr)
+		return
+	}
+	if empty {
+		h.writeJSON(w, http.StatusOK, queryapp.EmptyLogsResponse(req.Range))
+		return
+	}
+	req.Services = services
 	resp, err := h.deps.Logs.Search(ctx, req)
 	if err != nil {
 		h.writeError(w, r, h.mapError(err))

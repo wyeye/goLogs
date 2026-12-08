@@ -23,6 +23,21 @@ func (h *Handler) listTraces(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := h.requestContext(r)
 	defer cancel()
+	appID, aerr := queryparams.ParseAppID(r.URL.Query())
+	if aerr != nil {
+		h.writeError(w, r, aerr)
+		return
+	}
+	services, empty, aerr := h.resolveAppServices(ctx, appID, req.Services, MaxTraceServices)
+	if aerr != nil {
+		h.writeError(w, r, aerr)
+		return
+	}
+	if empty {
+		h.writeJSON(w, http.StatusOK, queryapp.EmptyTracesResponse(req.Range))
+		return
+	}
+	req.Services = services
 	resp, err := h.deps.Traces.List(ctx, req)
 	if err != nil {
 		h.writeError(w, r, h.mapError(err))

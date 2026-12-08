@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { Level } from '../api/types';
-import { useServices } from '../api/hooks';
+import { useApps, useServices } from '../api/hooks';
 import { LEVELS } from '../api/params';
 import { useAuth } from '../app/AuthProvider';
 import { ActionButton, Field, SelectField } from '../components/Form';
@@ -28,13 +28,22 @@ export function LiveTailPage(): JSX.Element {
     fromMs: Date.now() - 3_600_000,
     toMs: Date.now(),
   }));
+  const [appId, setAppId] = useState('');
   const [services, setServices] = useState<string[]>([]);
   const [level, setLevel] = useState<Level>('INFO');
   const [keywordDraft, setKeywordDraft] = useState('');
   const [subscription, setSubscription] = useState<LogStreamParams | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
-  const servicesQuery = useServices(serviceWindow.fromMs, serviceWindow.toMs);
+  const servicesQuery = useServices(serviceWindow.fromMs, serviceWindow.toMs, { appId });
+  const appsQuery = useApps();
+  const appOptions = useMemo(
+    () => [
+      { value: '', label: t('All applications') },
+      ...(appsQuery.data?.items ?? []).map((app) => ({ value: app.id, label: app.name })),
+    ],
+    [appsQuery.data],
+  );
   const serviceOptions = useMemo(
     () => (servicesQuery.data?.items ?? []).map((item) => ({ value: item.name, label: item.name })),
     [servicesQuery.data],
@@ -100,6 +109,17 @@ export function LiveTailPage(): JSX.Element {
           subscribe();
         }}
       >
+        <SelectField
+          label={t('Application')}
+          value={appId}
+          options={appOptions}
+          onChange={(next) => {
+            setAppId(next);
+            // Selected services may not belong to the new application.
+            setServices([]);
+            setFormError(null);
+          }}
+        />
         <MultiSelect
           label={t('Services filter')}
           options={serviceOptions}
