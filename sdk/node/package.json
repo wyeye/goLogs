@@ -1,0 +1,103 @@
+{
+  "name": "golog-sdk",
+  "version": "0.1.0",
+  "description": "goLogs Node.js SDK: log/trace reporting to the goLogs Collector (protocol v1)",
+  "keywords": [
+    "logging",
+    "tracing",
+    "observability",
+    "golog",
+    "pino",
+    "fastify"
+  ],
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/wyeye/goLogs/blob/main/sdk/node/README.md",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wyeye/goLogs.git",
+    "directory": "sdk/node"
+  },
+  "bugs": {
+    "url": "https://github.com/wyeye/goLogs/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "sideEffects": false,
+  "main": "./dist/cjs/index.js",
+  "module": "./dist/esm/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/esm/index.d.ts",
+        "default": "./dist/esm/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/index.d.ts",
+        "default": "./dist/cjs/index.js"
+      }
+    },
+    "./pino": {
+      "import": {
+        "types": "./dist/esm/pino.d.ts",
+        "default": "./dist/esm/pino.js"
+      },
+      "require": {
+        "types": "./dist/cjs/pino.d.ts",
+        "default": "./dist/cjs/pino.js"
+      }
+    },
+    "./fastify": {
+      "import": {
+        "types": "./dist/esm/fastify.d.ts",
+        "default": "./dist/esm/fastify.js"
+      },
+      "require": {
+        "types": "./dist/cjs/fastify.d.ts",
+        "default": "./dist/cjs/fastify.js"
+      }
+    },
+    "./http": {
+      "import": {
+        "types": "./dist/esm/http.d.ts",
+        "default": "./dist/esm/http.js"
+      },
+      "require": {
+        "types": "./dist/cjs/http.d.ts",
+        "default": "./dist/cjs/http.js"
+      }
+    },
+    "./fetch": {
+      "import": {
+        "types": "./dist/esm/fetch.d.ts",
+        "default": "./dist/esm/fetch.js"
+      },
+      "require": {
+        "types": "./dist/cjs/fetch.d.ts",
+        "default": "./dist/cjs/fetch.js"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && tsc -p tsconfig.cjs.json && node scripts/mark-dist.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "fastify": "^5.12.8",
+    "pino": "^9.14.0",
+    "tsx": "^4.23.15",
+    "typescript": "^5.7.0",
+    "vitest": "^3.0.0"
+  }
+}

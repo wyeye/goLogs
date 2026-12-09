@@ -148,6 +148,15 @@ make e2e
   golog.init()    # 读取 GOLOG_*
   golog.install() # 挂载 golog.Handler 到 root logger
   ```
+- **Node.js**（pino + Fastify + 出站 `fetch`，详见 [sdk/node/README.md](sdk/node/README.md)）：
+  ```ts
+  import * as golog from 'golog-sdk';
+  import { createPinoStream } from 'golog-sdk/pino';
+  import { gologFastify } from 'golog-sdk/fastify';
+  golog.init();                                  // 读 GOLOG_*
+  // pino({}, pino.multistream([{ stream: process.stdout }, { stream: createPinoStream() }]))
+  await app.register(gologFastify);              // 每个请求一个 SERVER span
+  ```
 - **零代码 OTLP/HTTP**（如 OpenTelemetry Java Agent）：
   ```bash
   export OTEL_SERVICE_NAME=order-svc
@@ -160,19 +169,20 @@ make e2e
 ### 核心机制与注意点
 
 - **日志与链路自动关联**：入站中间件提取 W3C `traceparent`（无则按采样率新建）并同步 `trace_id`/`span_id` 到上下文/MDC，响应头自动回写 `X-Trace-Id`；出站客户端自动注入 `traceparent`。日志始终携带 `trace_id`（不受采样影响），错误 Span 默认全量上报。
-- **不阻塞业务**：日志经敏感字段脱敏后写入进程内有界队列，后台线程批量 gzip 压缩并携带幂等 `batch_id` 上报与退避重试；队列满时优先丢弃 `DEBUG`/`INFO`（`WARN+` 享有预留），绝不阻塞业务或抛异常，可通过 `cl.Stats()` / `Golog.get().stats()` / `golog.stats()` 查看丢弃与错误计数。
+- **不阻塞业务**：日志经敏感字段脱敏后写入进程内有界队列，后台线程批量 gzip 压缩并携带幂等 `batch_id` 上报与退避重试；队列满时优先丢弃 `DEBUG`/`INFO`（`WARN+` 享有预留），绝不阻塞业务或抛异常，可通过 `cl.Stats()` / `Golog.get().stats()` / `golog.stats()` / `client.stats()`（Node.js）查看丢弃与错误计数。
 - **可见性预期**：Live Tail 实时推送；`WARN+` 与采样 Span 秒级可查；`INFO`/`DEBUG` 在 S3 分段封存后可历史检索（默认 ≤ 5 分钟）。
-- **生命周期注意**：Java 与 Python 自动关停刷盘，**Go 必须显式 `defer cl.Close(...)`**；Python 多进程（Gunicorn/Uvicorn）须在 worker 启动钩子里调用 `golog.init()`；Spring Boot 缺 `golog.endpoint` 时 Starter 静默不启用，且切勿与 OTel Java Agent 同时开启。
+- **生命周期注意**：Java 与 Python 自动关停刷盘，Node.js 仅在事件循环自然排空时刷盘（信号处理里先 `await golog.shutdown()` 再 `process.exit()`），**Go 必须显式 `defer cl.Close(...)`**；Python 多进程（Gunicorn/Uvicorn）须在 worker 启动钩子里调用 `golog.init()`；Spring Boot 缺 `golog.endpoint` 时 Starter 静默不启用，且切勿与 OTel Java Agent 同时开启。
 
 ### 多语言 SDK 与安装
 
-三语言 SDK 统一实现上报协议 **v1**（[docs/protocol.md](docs/protocol.md)），并通过同一套跨语言一致性测试向量校验（[`sdk/testdata/protocol/serialization.json`](sdk/testdata/protocol/serialization.json)）。
+各语言 SDK 统一实现上报协议 **v1**（[docs/protocol.md](docs/protocol.md)），并通过同一套跨语言一致性测试向量校验（[`sdk/testdata/protocol/serialization.json`](sdk/testdata/protocol/serialization.json)）。
 
 | SDK | 运行时 / 框架 | 特点 | 文档 |
 |---|---|---|---|
 | **Go** | Go 1.23+，`log/slog`、`net/http`、`gin`（独立 module） | 核心零第三方依赖；`WrapTransport` 出站传播 | [sdk/go/README.md](sdk/go/README.md) |
 | **Java** | JDK 8 / 17，Logback、Log4j2、Log4j 1.x、Servlet（`javax`/`jakarta`）、Spring Boot 2.7 / 3.2 | `golog-core` 零依赖；老项目单 jar `golog-all`；支持 `@Traced` 与 RestTemplate/WebClient/Feign/OkHttp | [sdk/java/README.md](sdk/java/README.md) |
 | **Python** | Python 3.8+，Flask、Django、FastAPI/Starlette、WSGI、`requests`/`httpx`/`aiohttp` | 纯标准库核心；`contextvars` 异步上下文；支持 `os.register_at_fork`（Gunicorn/Uvicorn） | [sdk/python/README.md](sdk/python/README.md) |
+| **Node.js** | Node 20+，pino、Fastify、Express/Connect（`node:http`）、`fetch` | 运行时零依赖；`AsyncLocalStorage` 上下文；ESM + CJS + 类型声明 | [sdk/node/README.md](sdk/node/README.md) |
 | **OTLP** | 任意 OpenTelemetry SDK / Java Agent | 通过 `POST /v1/logs` 与 `POST /v1/traces` 零代码接入 | [docs/protocol.md](docs/protocol.md) |
 
 **快速安装（`v0.1.0` 已发布至公网仓库）**（自动发版说明见 [docs/release.md](docs/release.md)）：
@@ -180,6 +190,7 @@ make e2e
 - **Go**：`go get github.com/wyeye/goLogs/sdk/go@v0.1.0`（Gin 适配：`go get github.com/wyeye/goLogs/sdk/go/middleware/gin@v0.1.0`）
 - **Java（Maven Central）**：`io.github.wyeye:golog-spring-boot3-starter:0.1.0` / `golog-spring-boot2-starter:0.1.0` / `golog-all:0.1.0`
 - **Python（PyPI）**：`pip install golog-sdk`（可选扩展：`[flask]`、`[django]`、`[fastapi]`、`[requests]`、`[httpx]`、`[aiohttp]`）
+- **Node.js（npm）**：`npm install golog-sdk`（核心零运行时依赖；适配器通过 `golog-sdk/pino`、`/fastify`、`/http`、`/fetch` 子路径导入）
 - **容器镜像（GHCR，`linux/amd64` + `linux/arm64`）**：`docker pull ghcr.io/wyeye/gologs:0.1.0`
 
 完整接入一页纸与版本兼容矩阵见 [docs/sdk-quickstart.md](docs/sdk-quickstart.md)，SDK 详细设计见 [docs/sdk-design.md](docs/sdk-design.md)。
@@ -218,6 +229,7 @@ golog-server --config /etc/golog/golog.yaml --roles compactor,retention
 | [`sdk/go/`](sdk/go/) | Go SDK（核心、`middleware/nethttp`、`middleware/gin`） |
 | [`sdk/java/`](sdk/java/) | Java Maven 多模块 SDK（`core`、`logback`、`log4j2`、`log4j1`、`servlet-javax/jakarta`、`spring-boot2/3-starter`、`golog-all`） |
 | [`sdk/python/`](sdk/python/) | Python SDK（`golog-sdk`）及可选框架适配器 |
+| [`sdk/node/`](sdk/node/) | Node.js SDK（npm `golog-sdk`），含 pino / Fastify / Express / fetch 适配器 |
 | [`web/`](web/) | React 18 + TypeScript + Vite 控制台及无依赖 Mock API（`npm run mock`） |
 | [`examples/`](examples/) | 跨语言微服务示例（`java-legacy`、`java-gateway`、`go-inventory`、`py-pricing`） |
 | [`deploy/`](deploy/) | 多阶段 `Dockerfile`、`docker-compose.yml`、`docker-compose.full.yml`、`golog.example.yaml` |

@@ -1,0 +1,86 @@
+name: Release Node SDK (npm)
+
+on:
+  push:
+    tags:
+      - "sdk/node/v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  id-token: write # npm provenance
+
+jobs:
+  build:
+    name: Test & pack
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sdk/node
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+          cache: npm
+          cache-dependency-path: sdk/node/package-lock.json
+
+      - name: Verify tag matches package version
+        if: github.event_name == 'push'
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#sdk/node/v}"
+          PKG_VERSION=$(node -p "require('./package.json').version")
+          SRC_VERSION=$(sed -n "s/.*VERSION = '\(.*\)';/\1/p" src/version.ts | head -n1)
+          if [ "$TAG_VERSION" != "$PKG_VERSION" ] || [ "$TAG_VERSION" != "$SRC_VERSION" ]; then
+            echo "::error::Tag ($TAG_VERSION), package.json ($PKG_VERSION) and src/version.ts ($SRC_VERSION) must agree"
+            exit 1
+          fi
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npm pack
+      - uses: actions/upload-artifact@v4
+        with:
+          name: node-dist
+          path: sdk/node/golog-sdk-*.tgz
+
+  publish-npm:
+    name: Publish to npm
+    needs: build
+    runs-on: ubuntu-latest
+    environment: npm
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+      - uses: actions/download-artifact@v4
+        with:
+          name: node-dist
+          path: dist
+      - name: Publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish dist/golog-sdk-*.tgz --access public --provenance
+
+  github-release:
+    name: Create GitHub Release
+    needs: publish-npm
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: node-dist
+          path: dist
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" dist/* \
+            -R "${{ github.repository }}" \
+            --title "Node SDK ${GITHUB_REF_NAME#sdk/node/}" \
+            --generate-notes

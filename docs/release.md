@@ -1,6 +1,6 @@
 # 公网发布手册（Release Guide）
 
-本文档说明如何将 goLogs 的服务端二进制、Docker 镜像以及 Go / Java / Python 三语言 SDK 发布到公网仓库。所有发布流程均已配置为 GitHub Actions 标签触发（见 `.github/workflows/release-*.yml`）。
+本文档说明如何将 goLogs 的服务端二进制、Docker 镜像以及 Go / Java / Python / Node.js 四语言 SDK 发布到公网仓库。所有发布流程均已配置为 GitHub Actions 标签触发（见 `.github/workflows/release-*.yml`）。
 
 ## 1. 仓库与制品总览
 
@@ -11,6 +11,7 @@
 | Go SDK（Gin 中间件） | `proxy.golang.org` + GitHub Releases | `github.com/wyeye/goLogs/sdk/go/middleware/gin` | `sdk/go/middleware/gin/v0.1.0` | [release-go.yml](../.github/workflows/release-go.yml) |
 | Java SDK（9 个模块 + `golog-all`） | Maven Central（Sonatype Central Portal） | `io.github.wyeye:*` | `sdk/java/v0.1.0` | [release-java.yml](../.github/workflows/release-java.yml) |
 | Python SDK | PyPI | `golog-sdk` | `sdk/python/v0.1.0` | [release-python.yml](../.github/workflows/release-python.yml) |
+| Node.js SDK | npm | `golog-sdk` | `sdk/node/v0.1.0` | [release-node.yml](../.github/workflows/release-node.yml) |
 
 > **推荐首次发布顺序**：先推送代码到 GitHub 默认分支（`main`）并确认 CI 全绿，然后依次发布：
 > 1. Go 核心 SDK（`sdk/go/v0.1.0`）→ 2. Go Gin 中间件（先固定依赖版本再打 `sdk/go/middleware/gin/v0.1.0`）→ 3. Python SDK（`sdk/python/v0.1.0`）→ 4. Java SDK（`sdk/java/v0.1.0`）→ 5. 服务端（`v0.1.0`）。
@@ -32,6 +33,15 @@
    - **Workflow name**: `release-python.yml`
    - **Environment name**: `pypi`
 2. 在 GitHub 仓库 **Settings → Environments** 新建名为 `pypi` 的 Environment（可按需设置保护规则，如要求审核）。
+
+### 2.2b Node.js npm（`golog-sdk`）
+
+1. 在 [npmjs.com](https://www.npmjs.com/) 登录发布账号，确认包名 `golog-sdk` 可用（或改为 scope 包名，如 `@wyeye/golog-sdk`，同时改 `sdk/node/package.json` 的 `name`）。
+2. 生成 **Automation** 类型的 Access Token，加入 GitHub 仓库 **Settings → Secrets → Actions**，名为 `NPM_TOKEN`。
+3. 在 **Settings → Environments** 新建名为 `npm` 的 Environment（可按需要求审核）。
+4. 工作流以 `--provenance` 发布，需要 `id-token: write`（已配置）。
+
+> 该工作流尚未在真实 npm 上跑通过，首次发布前建议先用 `workflow_dispatch` + `npm publish --dry-run` 验证。
 
 ### 2.3 Java Maven Central（Sonatype Central Portal）
 
@@ -99,6 +109,19 @@
    ```bash
    pip install golog-sdk==0.1.0
    pip install 'golog-sdk[fastapi,httpx]==0.1.0'
+   ```
+
+### 3.2b Node.js SDK
+
+1. 确认 [sdk/node/package.json](../sdk/node/package.json) 的 `version` 与 [sdk/node/src/version.ts](../sdk/node/src/version.ts) 的 `VERSION` 都等于目标版本（工作流会校验它们与 tag 一致），提交并推送。
+2. 打标签触发自动发布：
+   ```bash
+   git tag -a sdk/node/v0.1.0 -m "Node SDK v0.1.0"
+   git push github sdk/node/v0.1.0
+   ```
+3. 消费端验证：
+   ```bash
+   npm install golog-sdk@0.1.0
    ```
 
 ### 3.3 Java SDK

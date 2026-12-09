@@ -148,6 +148,15 @@ Onboarding any service takes three steps:
   golog.init()    # reads GOLOG_*
   golog.install() # attaches golog.Handler to the root logger
   ```
+- **Node.js** (pino + Fastify + outbound `fetch`; see [sdk/node/README.md](sdk/node/README.md)):
+  ```ts
+  import * as golog from 'golog-sdk';
+  import { createPinoStream } from 'golog-sdk/pino';
+  import { gologFastify } from 'golog-sdk/fastify';
+  golog.init();                                  // reads GOLOG_*
+  // pino({}, pino.multistream([{ stream: process.stdout }, { stream: createPinoStream() }]))
+  await app.register(gologFastify);              // SERVER span per request
+  ```
 - **Zero-Code OTLP/HTTP** (e.g. OpenTelemetry Java Agent):
   ```bash
   export OTEL_SERVICE_NAME=order-svc
@@ -160,9 +169,9 @@ Onboarding any service takes three steps:
 ### Key Mechanics & Gotchas
 
 - **Automatic Log–Trace Correlation**: Inbound middleware extracts W3C `traceparent` (or starts a sampled trace), binds `trace_id`/`span_id` into context/MDC, and echoes `X-Trace-Id`; outbound wrappers inject `traceparent`. Logs always carry `trace_id` regardless of trace sampling, and error spans are reported by default.
-- **Non-Blocking Delivery**: Sensitive fields are masked before entering a bounded in-memory queue; a background worker sends gzipped batches with idempotent `batch_id` and backoff retries. When full, `DEBUG`/`INFO` are dropped first (`WARN+` get reserved space) — logging never blocks or throws. Inspect `cl.Stats()` / `Golog.get().stats()` / `golog.stats()` for drop/error counts.
+- **Non-Blocking Delivery**: Sensitive fields are masked before entering a bounded in-memory queue; a background worker sends gzipped batches with idempotent `batch_id` and backoff retries. When full, `DEBUG`/`INFO` are dropped first (`WARN+` get reserved space) — logging never blocks or throws. Inspect `cl.Stats()` / `Golog.get().stats()` / `golog.stats()` / `client.stats()` (Node.js) for drop/error counts.
 - **Visibility Expectations**: Live Tail is real time; `WARN+` logs and sampled spans are searchable in seconds; `INFO`/`DEBUG` appear in historical search after S3 sealing (default ≤ 5 min).
-- **Lifecycle Caveats**: Java and Python flush automatically on exit, while **Go must explicitly call `defer cl.Close(...)`**; multi-process Python (Gunicorn/Uvicorn) must call `golog.init()` in the worker startup hook; Spring Boot starter stays inactive if `golog.endpoint` is unset, and must not be combined with the OTel Java Agent.
+- **Lifecycle Caveats**: Java and Python flush automatically on exit, Node.js only on a natural event-loop drain (call `await golog.shutdown()` from your signal handler before `process.exit()`), while **Go must explicitly call `defer cl.Close(...)`**; multi-process Python (Gunicorn/Uvicorn) must call `golog.init()` in the worker startup hook; Spring Boot starter stays inactive if `golog.endpoint` is unset, and must not be combined with the OTel Java Agent.
 
 ### SDKs & Installation
 
@@ -173,6 +182,7 @@ All SDKs share protocol **v1** ([docs/protocol.md](docs/protocol.md)) and are ve
 | **Go** | Go 1.23+, `log/slog`, `net/http`, `gin` (separate module) | Zero third-party deps in core; `WrapTransport` outbound propagation | [sdk/go/README.md](sdk/go/README.md) |
 | **Java** | JDK 8 / 17, Logback, Log4j2, Log4j 1.x, Servlet (`javax`/`jakarta`), Spring Boot 2.7 & 3.2 | Zero deps in `golog-core`; single shaded `golog-all` JAR for legacy apps; `@Traced`, RestTemplate/WebClient/Feign/OkHttp | [sdk/java/README.md](sdk/java/README.md) |
 | **Python** | Python 3.8+, Flask, Django, FastAPI/Starlette, WSGI, `requests`, `httpx`, `aiohttp` | Pure stdlib core; `contextvars` async support; `os.register_at_fork` safe for Gunicorn/Uvicorn | [sdk/python/README.md](sdk/python/README.md) |
+| **Node.js** | Node 20+, pino, Fastify, Express/Connect (`node:http`), `fetch` | Zero runtime deps; `AsyncLocalStorage` context; ESM + CJS + types | [sdk/node/README.md](sdk/node/README.md) |
 | **OTLP** | Any OpenTelemetry SDK / Java Agent | Zero-code ingestion via `POST /v1/logs` and `POST /v1/traces` | [docs/protocol.md](docs/protocol.md) |
 
 **Quick Install (`v0.1.0` published on public registries)** (see [docs/release.md](docs/release.md) for release automation):
@@ -180,6 +190,7 @@ All SDKs share protocol **v1** ([docs/protocol.md](docs/protocol.md)) and are ve
 - **Go**: `go get github.com/wyeye/goLogs/sdk/go@v0.1.0` (Gin middleware: `go get github.com/wyeye/goLogs/sdk/go/middleware/gin@v0.1.0`)
 - **Java (Maven Central)**: `io.github.wyeye:golog-spring-boot3-starter:0.1.0` / `golog-spring-boot2-starter:0.1.0` / `golog-all:0.1.0`
 - **Python (PyPI)**: `pip install golog-sdk` (optional extras: `[flask]`, `[django]`, `[fastapi]`, `[requests]`, `[httpx]`, `[aiohttp]`)
+- **Node.js (npm)**: `npm install golog-sdk` (core has zero runtime dependencies; adapters via `golog-sdk/pino`, `/fastify`, `/http`, `/fetch`)
 - **Container Image (GHCR, `linux/amd64` + `linux/arm64`)**: `docker pull ghcr.io/wyeye/gologs:0.1.0`
 
 See [docs/sdk-quickstart.md](docs/sdk-quickstart.md) for the one-page onboarding checklist & compatibility matrix, and [docs/sdk-design.md](docs/sdk-design.md) for full SDK internals.
@@ -218,6 +229,7 @@ Full deployment, configuration reference, Prometheus metrics, security hardening
 | [`sdk/go/`](sdk/go/) | Go SDK (`golog`, `middleware/nethttp`, `middleware/gin`) |
 | [`sdk/java/`](sdk/java/) | Java multi-module Maven SDK (`core`, `logback`, `log4j2`, `log4j1`, `servlet-javax/jakarta`, `spring-boot2/3-starter`, `golog-all`) |
 | [`sdk/python/`](sdk/python/) | Python SDK (`golog-sdk`) with optional framework extras |
+| [`sdk/node/`](sdk/node/) | Node.js SDK (`golog-sdk` on npm) with pino / Fastify / Express / fetch adapters |
 | [`web/`](web/) | React 18 + TypeScript + Vite console + standalone mock API (`npm run mock`) |
 | [`examples/`](examples/) | Cross-language microservice demo (`java-legacy`, `java-gateway`, `go-inventory`, `py-pricing`) |
 | [`deploy/`](deploy/) | Multi-stage `Dockerfile`, `docker-compose.yml`, `docker-compose.full.yml`, `golog.example.yaml` |

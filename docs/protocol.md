@@ -79,7 +79,7 @@
 | `version` | 否 | 应用版本 |
 | `env` | 否 | 环境标签，如 `prod`/`test` |
 | `host` | 否 | 主机名 |
-| `lang` | 否 | `go`/`java`/`python`/`other` |
+| `lang` | 否 | `go`/`java`/`python`/`node`/`other`（服务端只做长度截断，不校验取值） |
 | `sdk` | 否 | `<名称>/<版本>` |
 
 ### 2.2 `logs[]`

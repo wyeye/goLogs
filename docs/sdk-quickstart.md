@@ -1,6 +1,6 @@
 # SDK 接入一页纸
 
-面向业务方：从拿到 Key 到确认日志进来，一页走完。细节见各 SDK README（[Go](../sdk/go/README.md) / [Java](../sdk/java/README.md) / [Python](../sdk/python/README.md)）与 [sdk-design.md](sdk-design.md)；Java 若可以挂 OTel Agent，优先看 [protocol.md](protocol.md) §8 的零代码方案。
+面向业务方：从拿到 Key 到确认日志进来，一页走完。细节见各 SDK README（[Go](../sdk/go/README.md) / [Java](../sdk/java/README.md) / [Python](../sdk/python/README.md) / [Node.js](../sdk/node/README.md)）与 [sdk-design.md](sdk-design.md)；Java 若可以挂 OTel Agent，优先看 [protocol.md](protocol.md) §8 的零代码方案。
 
 ## 1. 签发采集 Key（平台管理员）
 
@@ -36,6 +36,7 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/
 | Go | `go get github.com/wyeye/goLogs/sdk/go@v0.1.0`（Gin 适配：`github.com/wyeye/goLogs/sdk/go/middleware/gin@v0.1.0`） | `go get github.com/wyeye/goLogs/sdk/go@<commit>` 或本地 `replace` |
 | Java | Maven Central：`io.github.wyeye:*:0.1.0`（单 jar 下载见 GitHub Releases） | 在 `sdk/java` 执行 `mvn -B install`（JDK 17）装入本地仓库 |
 | Python | PyPI：`pip install golog-sdk`（可选 extras：`[flask]`/`[django]`/`[fastapi]`/`[requests]`/`[httpx]`/`[aiohttp]`） | `pip install ./sdk/python` |
+| Node.js | npm：`npm install golog-sdk`（发布后；核心零依赖，pino/Fastify/Express/fetch 适配用子路径导入） | `cd sdk/node && npm ci && npm run build && npm pack`，再 `npm install <生成的 .tgz>` |
 
 ### Go（Go ≥ 1.23）
 
@@ -265,6 +266,32 @@ MIDDLEWARE = ["golog.contrib.django.GologMiddleware", ...]
 
 无框架的 WSGI 应用用 `golog.contrib.wsgi.GologWSGIMiddleware`；出站 `requests`/`httpx`/`aiohttp` 的 `traceparent` 传播见 Python README。
 
+### Node.js（20+）
+
+```ts
+import * as golog from 'golog-sdk';
+
+golog.init();                                   // 读 GOLOG_*
+golog.defaultClient()!.warn('hello goLogs');    // WARN+ 秒级可查，用于验证接通
+```
+
+接入 pino / Fastify / Express / 出站 `fetch`（都要在 `golog.init()` 之后启用）：
+
+```ts
+import pino from 'pino';
+import { createPinoStream, pinoMixin } from 'golog-sdk/pino';
+import { gologFastify } from 'golog-sdk/fastify';       // Express/Connect：golog-sdk/http 的 gologMiddleware()
+import { instrumentFetch } from 'golog-sdk/fetch';
+
+instrumentFetch();                                       // 出站 fetch → CLIENT span + traceparent
+const app = Fastify({
+  logger: { mixin: pinoMixin, stream: pino.multistream([{ stream: process.stdout }, { stream: createPinoStream() }]) },
+});
+await app.register(gologFastify, { ignorePaths: ['/health'] });
+```
+
+注意：只有写进 pino（或直接调用 `client.error(...)` 等）的日志才会上报，`console.log` 不会；没有自动挂载 root logger 的机制。详见 [Node README](../sdk/node/README.md)。
+
 ## 4. 生命周期（容易漏）
 
 | 语言 | 关停时 flush |
@@ -272,6 +299,7 @@ MIDDLEWARE = ["golog.contrib.django.GologMiddleware", ...]
 | Go | **不会自动**。必须 `defer cl.Close(5*time.Second)`；`os.Exit`/`log.Fatal` 会跳过 defer，需要在退出前显式 `Close`。漏了 = 每次发布/重启丢队列尾部数据 |
 | Java | JVM shutdown hook + Spring `DisposableBean` 自动处理 |
 | Python | `atexit` 自动处理；gunicorn/uvicorn 多进程在 worker 启动钩子里 `init()` |
+| Node.js | 事件循环自然排空时（`beforeExit`）自动 flush；**`process.exit()`、`SIGTERM`/`SIGINT` 默认处理、崩溃都不会**。在自己的信号处理里 `await golog.shutdown()` 再退出；cluster/worker 每个进程各自 `init()` |
 
 ## 5. 确认接通
 
@@ -281,7 +309,7 @@ MIDDLEWARE = ["golog.contrib.django.GologMiddleware", ...]
    curl -s -H "Authorization: Bearer $TOKEN" \
      "$API/services?from=$(date -u -d '-15 min' +%FT%TZ)&to=$(date -u -d '+1 min' +%FT%TZ)"
    ```
-3. SDK 自检计数：Go `cl.Stats()`；Java `Golog.get().stats()`；Python `golog.stats()`。重点看 `dropped_queue` / `dropped_retry` / `dropped_rejected`（Go 为同名驼峰字段）是否为 0，`last_error` 是否为空（`401/403` 通常是 Key 错误或已被吊销）。
+3. SDK 自检计数：Go `cl.Stats()`；Java `Golog.get().stats()`；Python `golog.stats()`；Node.js `client.stats()`（字段为下划线风格）。重点看 `dropped_queue` / `dropped_retry` / `dropped_rejected`（Go 为同名驼峰字段）是否为 0，`last_error` 是否为空（`401/403` 通常是 Key 错误或已被吊销）。
 
 ## 6. 预期管理
 
@@ -319,5 +347,6 @@ MIDDLEWARE = ["golog.contrib.django.GologMiddleware", ...]
 | log4j2 | 2.21.1 | 2.17.2+ 为声明下限 |
 | log4j 1.x | 1.2.11、1.2.17（单测）；1.2.16（真实 jar 手测） | 1.2.12–1.2.15 未测（API 相同） |
 | Python | 声明支持 3.8+ | — |
+| Node.js | Node 24（本地实测，含对真实服务端的端到端）；pino 9、Fastify 5 | Node 20 / 22（仅在 CI 矩阵里配置，尚未跑过）；Node 18；Fastify 4、pino 8 |
 
 “未测试”表示没有跑过测试，不代表一定不可用；业务方使用这些版本请先在测试环境验证，并把结果反馈给平台侧补充矩阵。

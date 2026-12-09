@@ -1,4 +1,4 @@
-.PHONY: infra-up infra-up-pg infra-down build build-server web-embed docker-image run-dev test vet vet-all test-all ci depcheck web java python all e2e examples-build build-loadgen loadtest loadtest-quick
+.PHONY: node infra-up infra-up-pg infra-down build build-server web-embed docker-image run-dev test vet vet-all test-all ci depcheck web java python all e2e examples-build build-loadgen loadtest loadtest-quick
 SHELL := /bin/bash
 JDK17 ?= /usr/lib/jvm/java-17-openjdk-amd64
 JDK8  ?= /usr/lib/jvm/java-8-openjdk-amd64
@@ -78,6 +78,8 @@ run-dev: build-server
 
 java:
 	cd sdk/java && JAVA_HOME=$(JDK17) mvn -q -B verify
+node:
+	cd sdk/node && npm ci && npm run typecheck && npm test && npm run build
 python:
 	cd sdk/python && python3 -m venv .venv && . .venv/bin/activate && pip install -q -e '.[test]' && pytest -q
 
