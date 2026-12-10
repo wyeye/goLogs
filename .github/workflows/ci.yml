@@ -35,7 +35,7 @@ jobs:
           (cd sdk/go/middleware/gin && go test -race ./...)
 
   go-integration:
-    name: Go server integration (MySQL + Redis + S3 mock)
+    name: Go server integration (MySQL + PostgreSQL + Redis + S3 mock)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -43,13 +43,16 @@ jobs:
         with:
           go-version: "1.26"
           cache-dependency-path: server/go.sum
-      - name: Start dev infrastructure (MySQL 8 READ-COMMITTED, Redis 7, S3 mock)
+      # deploy/test.env exports GOLOG_TEST_PG_ROOT_DSN, so the PostgreSQL dialect
+      # integration tests run instead of skipping: postgres must be up here too.
+      - name: Start dev infrastructure (MySQL 8 READ-COMMITTED, PostgreSQL 16, Redis 7, S3 mock)
         run: |
-          make infra-up
+          docker compose -f deploy/docker-compose.yml --profile postgres up -d
           docker compose -f deploy/docker-compose.yml ps
           for i in $(seq 1 40); do
             if docker compose -f deploy/docker-compose.yml exec -T mysql mysqladmin ping -h 127.0.0.1 -uroot -pgolog --silent \
-              && docker compose -f deploy/docker-compose.yml exec -T redis redis-cli ping | grep -q PONG; then
+              && docker compose -f deploy/docker-compose.yml exec -T redis redis-cli ping | grep -q PONG \
+              && docker compose -f deploy/docker-compose.yml exec -T postgres pg_isready -h 127.0.0.1 -U golog -d golog; then
               break
             fi
             sleep 2
