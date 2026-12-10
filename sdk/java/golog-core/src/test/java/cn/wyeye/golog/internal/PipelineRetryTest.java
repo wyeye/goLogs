@@ -372,6 +372,9 @@ class PipelineRetryTest {
         assertTrue(pipeline.flush(1000));
         await("capped Retry-After retry", 2000, () -> collector.requestCount() == 2);
         assertEquals(2, collector.requestCount());
+        // The fake collector counts a request as soon as it answered; the sender still
+        // has to read the response and update the counters, so wait instead of racing it.
+        await("sent record counted", 2000, () -> pipeline.stats().sentRecords() == 1);
         assertEquals(1, pipeline.stats().sentRecords());
     }
 
