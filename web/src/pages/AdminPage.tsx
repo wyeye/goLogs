@@ -126,33 +126,33 @@ function QuotaModeField({
       <span className="field-label" id={`${id}-label`}>
         {label}
       </span>
-      <div className="segmented" role="radiogroup" aria-label={`${label} · ${t('Quota mode')}`}>
-        <label className="segmented-option">
-          <input
-            type="radio"
-            name={`${id}-mode`}
-            value="unlimited"
-            checked={mode === 'unlimited'}
-            aria-label={`${label} · ${t('Unlimited')}`}
-            onChange={() => onModeChange('unlimited')}
-          />
-          <span>{t('Unlimited')}</span>
-        </label>
-        <label className="segmented-option">
-          <input
-            type="radio"
-            name={`${id}-mode`}
-            value="limited"
-            checked={mode === 'limited'}
-            aria-label={`${label} · ${t('Limited')}`}
-            onChange={() => onModeChange('limited')}
-          />
-          <span>{t('Limited')}</span>
-        </label>
-      </div>
-      <div className="quota-value">
+      <div className="quota-controls">
+        <div className="segmented" role="radiogroup" aria-label={`${label} · ${t('Quota mode')}`}>
+          <label className="segmented-option">
+            <input
+              type="radio"
+              name={`${id}-mode`}
+              value="unlimited"
+              checked={mode === 'unlimited'}
+              aria-label={`${label} · ${t('Unlimited')}`}
+              onChange={() => onModeChange('unlimited')}
+            />
+            <span>{t('Unlimited')}</span>
+          </label>
+          <label className="segmented-option">
+            <input
+              type="radio"
+              name={`${id}-mode`}
+              value="limited"
+              checked={mode === 'limited'}
+              aria-label={`${label} · ${t('Limited')}`}
+              onChange={() => onModeChange('limited')}
+            />
+            <span>{t('Limited')}</span>
+          </label>
+        </div>
         {mode === 'limited' ? (
-          <>
+          <div className="quota-value">
             <input
               id={id}
               className="input"
@@ -165,10 +165,8 @@ function QuotaModeField({
               aria-label={label}
             />
             <span className="muted small">{unit}</span>
-          </>
-        ) : (
-          <span className="muted small">{t('Unlimited')}</span>
-        )}
+          </div>
+        ) : null}
       </div>
     </div>
   );

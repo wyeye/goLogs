@@ -84,7 +84,7 @@
 
 .form-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 12px;
   align-items: end;
 }
@@ -1782,6 +1782,7 @@
 
 .segmented {
   display: inline-flex;
+  flex: 0 0 auto;
   min-height: 32px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
@@ -1813,24 +1814,40 @@
   margin: 0;
 }
 
-/* Quota fields use the same flex column as .field (no <legend>) so their
-   label baseline lines up with the other inputs in the create-app grid. */
+/* Quota fields keep the same label-above-control shape as .field, with the
+   mode toggle and the numeric value on one 32px row so every control in the
+   create-app grid shares one baseline and the row height never changes when
+   the mode is switched. */
 .quota-field {
   border: none;
   padding: 0;
   margin: 0;
 }
 
+.quota-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 32px;
+}
+
 .quota-value {
   display: flex;
   align-items: center;
   gap: 6px;
-  min-height: 32px;
+  flex: 1;
+  min-width: 0;
 }
 
 .quota-value .input {
   flex: 1;
-  min-width: 90px;
+  min-width: 64px;
+}
+
+.quota-value .muted {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 /* ---- SVG chart axes / tooltip ------------------------------------------ */
