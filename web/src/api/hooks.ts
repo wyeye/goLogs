@@ -5,6 +5,7 @@ import {
   useInfiniteQuery,
   useMutation,
   useQuery,
+  useQueries,
   useQueryClient,
   type UseInfiniteQueryResult,
 } from '@tanstack/react-query';
@@ -199,6 +200,40 @@ export function useServiceInstances(name: string, options: { enabled?: boolean }
       }),
     enabled: (options.enabled ?? true) && Boolean(name),
     staleTime: 5 * MINUTE,
+  });
+}
+
+/**
+ * Instance catalog of several services at once (log search's instance filter).
+ * Service and instance identities are independent: callers render the exact
+ * instance names, which is the only practical way to pick a random Kubernetes
+ * pod name. Results are merged and deduplicated by instance name.
+ */
+export function useServiceInstancesFor(services: string[]) {
+  const names = [...new Set(services.filter(Boolean))];
+  return useQueries({
+    queries: names.map((service) => ({
+      queryKey: ['service-instances', service],
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        apiRequest<InstanceListResponse>(`/services/${encodeURIComponent(service)}/instances`, {
+          signal,
+        }),
+      staleTime: 5 * MINUTE,
+      retry: false,
+    })),
+    combine: (results) => {
+      const seen = new Set<string>();
+      const items: (InstanceListResponse['items'][number] & { service: string })[] = [];
+      for (const result of results) {
+        for (const item of result.data?.items ?? []) {
+          if (seen.has(item.name)) continue;
+          seen.add(item.name);
+          items.push({ ...item, service: result.data?.service ?? '' });
+        }
+      }
+      items.sort((a, b) => b.last_seen_us - a.last_seen_us);
+      return { items, isLoading: results.some((result) => result.isLoading) };
+    },
   });
 }
 

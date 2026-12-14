@@ -66,13 +66,14 @@ func (f *CatalogFacade) ListServices(ctx context.Context, rng kernel.TimeRange, 
 			langs = []string{}
 		}
 		items[i] = ServiceSummaryDTO{
-			Name:          s.Name,
-			LogCount:      s.Records,
-			ErrorCount:    s.ErrorCount,
-			WarnCount:     s.WarnCount,
-			LastSeenUS:    s.LastSeenUS,
-			InstanceCount: s.InstanceCount,
-			Langs:         langs,
+			Name:                s.Name,
+			LogCount:            s.Records,
+			ErrorCount:          s.ErrorCount,
+			WarnCount:           s.WarnCount,
+			LastSeenUS:          s.LastSeenUS,
+			InstanceCount:       s.InstanceCount,
+			ActiveInstanceCount: s.ActiveInstanceCount,
+			Langs:               langs,
 		}
 	}
 	resp := ServiceListResponse{

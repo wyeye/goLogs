@@ -4,6 +4,7 @@ import { useApps, useServices } from '../api/hooks';
 import { LEVELS } from '../api/params';
 import { useAuth } from '../app/AuthProvider';
 import { ActionButton, Field, SelectField } from '../components/Form';
+import { HighlightedText } from '../components/HighlightedText';
 import { LevelChip } from '../components/LevelChip';
 import { MultiSelect } from '../components/MultiSelect';
 import { EmptyState } from '../components/States';
@@ -237,7 +238,7 @@ export function LiveTailPage(): JSX.Element {
               <LevelChip level={log.level} />
               <span className="live-service mono">{log.service}</span>
               <span className="live-msg" title={log.msg}>
-                {log.msg}
+                <HighlightedText text={log.msg} query={subscription?.q} />
               </span>
             </li>
           ))}

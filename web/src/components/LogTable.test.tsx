@@ -83,4 +83,31 @@ describe('LogTable', () => {
     render(<LogTable items={[]} />);
     expect(screen.getByText('该时间窗内没有日志')).toBeInTheDocument();
   });
+
+  it('highlights keyword matches in the row and in the expanded message', async () => {
+    const user = userEvent.setup();
+    const log = makeLog({
+      msg: 'create order failed: query timeout after 3s',
+      error: { type: 'timeout', message: 'timeout after 3s', stack: '' },
+    });
+    render(<LogTable items={[log]} highlightQuery="timeout" />);
+
+    const rowMarks = screen
+      .getByTestId('log-row')
+      .querySelectorAll('mark.hl');
+    expect([...rowMarks].map((mark) => mark.textContent)).toEqual(['timeout']);
+
+    await user.click(screen.getByTestId('log-row'));
+    const detail = document.querySelector('.log-detail');
+    const detailMarks = [...(detail?.querySelectorAll('mark.hl') ?? [])].map(
+      (mark) => mark.textContent,
+    );
+    expect(detailMarks.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(detailMarks)).toEqual(new Set(['timeout']));
+  });
+
+  it('does not highlight a token prefix inside a longer word', () => {
+    render(<LogTable items={[makeLog({ msg: 'timeouts are fine' })]} highlightQuery="timeout" />);
+    expect(screen.getByTestId('log-row').querySelectorAll('mark.hl')).toHaveLength(0);
+  });
 });

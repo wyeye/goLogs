@@ -831,6 +831,7 @@ function listServices(data, url) {
     const error_count = series.reduce((sum, u) => sum + u.error_count, 0);
     const warn_count = series.reduce((sum, u) => sum + u.warn_count, 0);
     const last = series[series.length - 1];
+    const instances = data.instancesByService.get(svc.name) ?? [];
     return {
       name: svc.name,
       log_count,
@@ -838,6 +839,9 @@ function listServices(data, url) {
       warn_count,
       last_seen_us: Math.min(data.nowUs, last ? last.hour_start_us + 3600e6 : svc.last_seen_us),
       instance_count: svc.instanceCount,
+      active_instance_count: instances.filter(
+        (inst) => inst.last_seen_us >= win.from_us && inst.last_seen_us <= win.to_us,
+      ).length,
       langs: [svc.lang],
     };
   });

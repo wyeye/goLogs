@@ -514,19 +514,25 @@ describe('GET /logs', () => {
       expect(item.msg.toLowerCase()).not.toContain('timeout');
     }
 
+    // Derive the substring from a record that is known to be in the window:
+    // the seeded mock messages are time-dependent, so hardcoding "pool" made
+    // this test fail in hours without that template.
+    const containsNeedle = sampleTokens.find((token) => token.length >= 2) ?? sampleTokens[0]!;
     const contains = await ok<LogSearchResponse>(
       `/logs?${qs({
         from: nowMs - 3_600_000,
         to: nowMs,
         service: 'order-svc',
         level_min: 'INFO',
-        q: 'contains:pool',
+        q: `contains:${containsNeedle}`,
         limit: 10,
       })}`,
     );
     expect(contains.items.length).toBeGreaterThan(0);
     for (const item of contains.items) {
-      expect(`${item.msg} ${item.error?.message ?? ''}`.toLowerCase()).toContain('pool');
+      expect(
+        `${item.msg} ${item.error?.type ?? ''} ${item.error?.message ?? ''}`.toLowerCase(),
+      ).toContain(containsNeedle);
     }
 
     // A query with only negative terms is rejected (api.md §3.2).

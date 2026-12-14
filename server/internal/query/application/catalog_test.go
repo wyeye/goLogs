@@ -18,15 +18,16 @@ func newCatalogFixture(t *testing.T) (*CatalogFacade, *fakeCatalogQueries, *kern
 	clock := kernel.NewFakeClock(appNow)
 	queries := &fakeCatalogQueries{
 		services: []catalogdomain.ServiceSummary{{
-			Name:          "order-svc",
-			AppID:         1,
-			Records:       1234,
-			Bytes:         5678,
-			WarnCount:     7,
-			ErrorCount:    3,
-			InstanceCount: 2,
-			LastSeenUS:    appNow.UnixMicro() - 60e6,
-			Langs:         []string{"java", "go"},
+			Name:                "order-svc",
+			AppID:               1,
+			Records:             1234,
+			Bytes:               5678,
+			WarnCount:           7,
+			ErrorCount:          3,
+			InstanceCount:       2,
+			ActiveInstanceCount: 2,
+			LastSeenUS:          appNow.UnixMicro() - 60e6,
+			Langs:               []string{"java", "go"},
 		}},
 		instances: []catalogdomain.InstanceSummary{{
 			Name:       "pod-1",
@@ -67,6 +68,7 @@ func TestCatalogListServices(t *testing.T) {
 	require.Equal(t, int64(3), item.ErrorCount)
 	require.Equal(t, int64(7), item.WarnCount)
 	require.Equal(t, 2, item.InstanceCount)
+	require.Equal(t, 2, item.ActiveInstanceCount)
 	require.Equal(t, []string{"java", "go"}, item.Langs)
 	require.Equal(t, usNow()-60e6, item.LastSeenUS)
 	require.Equal(t, QueryWindow{FromUS: w.FromUS(), ToUS: w.ToUS()}, resp.Window)

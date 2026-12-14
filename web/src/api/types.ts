@@ -191,7 +191,14 @@ export interface ServiceSummary {
   error_count: number;
   warn_count: number;
   last_seen_us: number;
+  /** All instance identities ever registered (historical included). */
   instance_count: number;
+  /**
+   * Additive windowed count (docs/api.md §5): instances seen in the selected
+   * window. Kubernetes pod names change on every restart, so the overview
+   * shows this instead of the all-time total.
+   */
+  active_instance_count?: number;
   langs: string[];
 }
 

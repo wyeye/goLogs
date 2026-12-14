@@ -4,6 +4,7 @@ import type { LogRecord } from '../api/types';
 import { t } from '../i18n';
 import { formatLocalTime, formatLocalTimeShort, formatUtcTime } from '../lib/time';
 import { CopyButton } from './CopyButton';
+import { HighlightedText } from './HighlightedText';
 import { LevelChip } from './LevelChip';
 import { EmptyState } from './States';
 
@@ -22,6 +23,8 @@ export interface LogTableProps {
   virtualViewport?: { width: number; height: number };
   /** Element at the end of the list, observed for infinite paging. */
   endRef?: Ref<HTMLDivElement>;
+  /** Raw keyword expression (`q`), used to highlight matches (docs/api.md §3.2). */
+  highlightQuery?: string | null;
 }
 
 function fieldValue(value: unknown): string {
@@ -34,10 +37,12 @@ export function LogDetail({
   log,
   onTraceClick,
   onContextClick,
+  highlightQuery,
 }: {
   log: LogRecord;
   onTraceClick?: (log: LogRecord) => void;
   onContextClick?: (log: LogRecord) => void;
+  highlightQuery?: string | null;
 }): JSX.Element {
   const fields = Object.entries(log.fields ?? {});
   return (
@@ -45,17 +50,29 @@ export function LogDetail({
       <div className="log-detail-main">
         <section>
           <h4>{t('Message')}</h4>
-          <pre className="log-message-full">{log.msg}</pre>
+          <pre className="log-message-full">
+            <HighlightedText text={log.msg} query={highlightQuery} />
+          </pre>
         </section>
         {log.error && (log.error.type || log.error.message || log.error.stack) ? (
           <section>
             <h4>{t('Error')}</h4>
             <p className="mono error-text">
-              {log.error.type ? <strong>{log.error.type}</strong> : null}
+              {log.error.type ? (
+                <strong>
+                  <HighlightedText text={log.error.type} query={highlightQuery} />
+                </strong>
+              ) : null}
               {log.error.type && log.error.message ? ': ' : null}
-              {log.error.message}
+              {log.error.message ? (
+                <HighlightedText text={log.error.message} query={highlightQuery} />
+              ) : null}
             </p>
-            {log.error.stack ? <pre className="stack-trace">{log.error.stack}</pre> : null}
+            {log.error.stack ? (
+              <pre className="stack-trace">
+                <HighlightedText text={log.error.stack} query={highlightQuery} />
+              </pre>
+            ) : null}
           </section>
         ) : null}
         <section>
@@ -154,6 +171,7 @@ export function LogTable({
   emptyHint,
   virtualViewport,
   endRef,
+  highlightQuery,
 }: LogTableProps): JSX.Element {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -223,7 +241,7 @@ export function LogTable({
             <span className="muted small block">{log.instance}</span>
           </span>
           <span className="log-col-msg" title={log.msg}>
-            {log.msg}
+            <HighlightedText text={log.msg} query={highlightQuery} />
           </span>
           <span className="log-col-trace">
             {log.trace_id ? (
@@ -248,7 +266,12 @@ export function LogTable({
           </span>
         </div>
         {isOpen ? (
-          <LogDetail log={log} onTraceClick={onTraceClick} onContextClick={onContextClick} />
+          <LogDetail
+            log={log}
+            onTraceClick={onTraceClick}
+            onContextClick={onContextClick}
+            highlightQuery={highlightQuery}
+          />
         ) : null}
       </div>
     );

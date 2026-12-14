@@ -44,6 +44,40 @@ const servicesResponse = {
   warnings: [],
 };
 
+const instancesResponse = {
+  service: 'order-svc',
+  items: [
+    {
+      name: 'order-svc-1',
+      host: 'node-1',
+      version: '1.0.0',
+      lang: 'java',
+      sdk: 'golog-java/0.1.0',
+      last_seen_us: NOW * 1000,
+      log_count: 10,
+    },
+    {
+      name: 'order-svc-2',
+      host: 'node-2',
+      version: '1.0.0',
+      lang: 'java',
+      sdk: 'golog-java/0.1.0',
+      last_seen_us: NOW * 1000,
+      log_count: 5,
+    },
+    {
+      // A previous pod that did not report inside the search window.
+      name: 'order-svc-old',
+      host: 'node-old',
+      version: '0.9.0',
+      lang: 'java',
+      sdk: 'golog-java/0.1.0',
+      last_seen_us: (NOW - 3 * 86_400_000) * 1000,
+      log_count: 1,
+    },
+  ],
+};
+
 const page1 = {
   items: [makeLog('1', 'first-page-log'), makeLog('2', 'second-row')],
   next_cursor: 'cursor-1',
@@ -110,6 +144,7 @@ class AutoIntersectingObserver implements IntersectionObserver {
 beforeEach(() => {
   stub = stubFetch([
     { path: '/api/v1/services', body: servicesResponse },
+    { path: '/api/v1/services/order-svc/instances', body: instancesResponse },
     {
       path: '/api/v1/logs',
       bodyFor: (url) => (url.searchParams.get('cursor') ? page2 : page1),
@@ -180,6 +215,37 @@ describe('LogsPage', () => {
     });
     const serviceCalls = stub.calls.filter((call) => call.url.pathname === '/api/v1/services');
     expect(serviceCalls.at(-1)?.url.searchParams.get('app_id')).toBe('7');
+  });
+
+  it('offers the instances reported in this window and filters by the selected one', async () => {
+    const user = userEvent.setup();
+    renderApp([`/logs?from=${FROM}&to=${TO}&service=order-svc&instance=order-svc-1`]);
+
+    expect(await screen.findByText('first-page-log')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(logCalls().at(-1)?.url.searchParams.get('instance')).toBe('order-svc-1'),
+    );
+
+    // Random Kubernetes pod names are listed, never typed; identities that did
+    // not report inside the window are omitted.
+    const select = screen.getByLabelText(t('Instance')) as HTMLSelectElement;
+    await waitFor(() => expect(select.value).toBe('order-svc-1'));
+    expect([...select.options].map((option) => option.value)).toEqual([
+      '',
+      'order-svc-1',
+      'order-svc-2',
+    ]);
+
+    await user.selectOptions(select, 'order-svc-2');
+    await waitFor(() => {
+      const last = logCalls().at(-1)?.url.searchParams;
+      expect(last?.get('instance')).toBe('order-svc-2');
+      expect(last?.getAll('service')).toEqual(['order-svc']);
+    });
+
+    // Selecting "all instances" removes the filter again.
+    await user.selectOptions(select, '');
+    await waitFor(() => expect(logCalls().at(-1)?.url.searchParams.get('instance')).toBeNull());
   });
 
   it('does not auto-fetch every page when the paging sentinel is visible', async () => {

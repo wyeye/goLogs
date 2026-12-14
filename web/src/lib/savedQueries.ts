@@ -16,6 +16,8 @@ const MAX_NAME_LENGTH = 60;
 
 export interface SavedLogFilters {
   services: string[];
+  /** Exact instance/producer identity (k8s pod name); '' = any. */
+  instance: string;
   level_min: Level;
   q: string;
   trace_id: string;
@@ -87,6 +89,7 @@ function parseFilters(value: unknown): SavedLogFilters | null {
   const text = (field: unknown): string => (typeof field === 'string' ? field : '');
   return {
     services,
+    instance: text(value.instance),
     level_min: value.level_min,
     q: text(value.q),
     trace_id: text(value.trace_id),
@@ -184,7 +187,7 @@ export function savedQuerySearch(entry: SavedLogQuery, nowMs: number = Date.now(
     from_ms: range.fromMs,
     to_ms: range.toMs,
     services: entry.filters.services,
-    instance: '',
+    instance: entry.filters.instance,
     level_min: entry.filters.level_min,
     q: entry.filters.q,
     trace_id: entry.filters.trace_id,

@@ -271,7 +271,7 @@
 
 | 接口 | 说明 |
 |---|---|
-| `GET /services?from=&to=[&app_id=]` | 服务列表（可选 `app_id` 只列该应用的服务） + 窗口内日志量/错误数/最近上报时间（来自 `usage_hourly`，窗口 ≤31d） |
+| `GET /services?from=&to=[&app_id=]` | 服务列表（可选 `app_id` 只列该应用的服务） + 窗口内日志量/错误数/最近上报时间（来自 `usage_hourly`，窗口 ≤31d）。`instance_count` 为该服务历史登记过的实例总数；附加字段 `active_instance_count` 为**窗口内**有上报的实例数（K8s 下实例名/pod 名会变化，UI 以该字段展示“活跃实例”） |
 | `GET /services/{name}/instances` | 实例列表（版本、语言、SDK、最近上报） |
 | `GET /stats/overview?from=&to=&service=&step=` | 按小时（`step=1h`）的日志量、字节、WARN/ERROR 数时间序列 |
 

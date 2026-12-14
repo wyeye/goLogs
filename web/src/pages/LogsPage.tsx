@@ -1,7 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useNavigate, useOutlet, useSearchParams } from 'react-router-dom';
-import { logSearchParamsFromState, useApps, useLogs, useServices } from '../api/hooks';
+import {
+  logSearchParamsFromState,
+  useApps,
+  useLogs,
+  useServiceInstancesFor,
+  useServices,
+} from '../api/hooks';
 import {
   LEVELS,
   defaultLogQuery,
@@ -42,6 +48,9 @@ export function LogsPage(): JSX.Element {
   const appId = state.app_id ?? '';
   const servicesQuery = useServices(state.from_ms, state.to_ms, { appId });
   const appsQuery = useApps();
+  // Instance names are random Kubernetes pod names: never ask the user to type
+  // them, list the exact identities the selected services reported.
+  const instanceCatalog = useServiceInstancesFor(state.services);
 
   const [activeQuick, setActiveQuick] = useState<QuickRange | null>(null);
   const [keywordDraft, setKeywordDraft] = useState(state.q);
@@ -74,15 +83,22 @@ export function LogsPage(): JSX.Element {
     updateSearch((next) => {
       if (appId) next.set('app_id', appId);
       else next.delete('app_id');
-      // Selected services may not belong to the new application.
+      // Selected services and instances may not belong to the new application.
       next.delete('service');
+      next.delete('instance');
     });
   };
 
   const applyServices = (services: string[]): void => {
+    // An instance identity belongs to one service; drop the instance filter
+    // when its owner is no longer selected (otherwise every query is empty).
+    const owner = state.instance
+      ? instanceCatalog.items.find((item) => item.name === state.instance)?.service
+      : '';
     updateSearch((next) => {
       next.delete('service');
       for (const service of services) next.append('service', service);
+      if (owner && !services.includes(owner)) next.delete('instance');
     });
   };
 
@@ -122,6 +138,44 @@ export function LogsPage(): JSX.Element {
     return [...names].sort().map((name) => ({ value: name, label: name }));
   }, [servicesQuery.data, state.services]);
 
+  const instanceOptions = useMemo(() => {
+    const windowStartUs = state.from_ms * 1000;
+    const options = instanceCatalog.items
+      .filter((item) => item.last_seen_us >= windowStartUs)
+      .map((item) => ({
+        value: item.name,
+        label:
+          state.services.length > 1 && item.service
+            ? `${item.name} · ${item.service}`
+            : item.name,
+      }));
+    // A saved/share URL can pin an instance that has not reported in this
+    // window (or belongs to a service that is no longer selected).
+    if (state.instance && !options.some((option) => option.value === state.instance)) {
+      options.unshift({
+        value: state.instance,
+        label: `${state.instance} · ${t('current filter')}`,
+      });
+    }
+    return [{ value: '', label: t('All instances') }, ...options];
+  }, [instanceCatalog.items, state.from_ms, state.instance, state.services.length]);
+
+  const instanceHint =
+    state.services.length === 0
+      ? t('Select a service to list its recent instances.')
+      : instanceCatalog.isLoading
+        ? t('Loading instances...')
+        : instanceOptions.length <= 1
+          ? t('No instances reported in this window.')
+          : undefined;
+
+  const applyInstance = (value: string): void => {
+    updateSearch((next) => {
+      if (value) next.set('instance', value);
+      else next.delete('instance');
+    });
+  };
+
   const [savedQueries, setSavedQueries] = useState<SavedLogQuery[]>(() => readSavedQueries());
   const [savedName, setSavedName] = useState('');
   const [savedSelection, setSavedSelection] = useState('');
@@ -149,6 +203,7 @@ export function LogsPage(): JSX.Element {
       name,
       filters: {
         services: state.services,
+        instance: state.instance,
         level_min: state.level_min,
         q: state.q,
         trace_id: state.trace_id,
@@ -257,6 +312,14 @@ export function LogsPage(): JSX.Element {
           selected={state.services}
           onChange={applyServices}
           placeholder={t('All services')}
+        />
+        <SelectField
+          label={t('Instance')}
+          value={state.instance}
+          options={instanceOptions}
+          onChange={applyInstance}
+          hint={instanceHint}
+          title={t('Kubernetes pod names are random; pick an instance reported in this window.')}
         />
         <SelectField
           label={t('Min level')}
@@ -430,6 +493,7 @@ export function LogsPage(): JSX.Element {
             onContextClick={onContextClick}
             focusId={focusId}
             endRef={endRef}
+            highlightQuery={state.q}
           />
           <div className="load-more">
             {logsQuery.hasNextPage ? (

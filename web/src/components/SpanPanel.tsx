@@ -1,14 +1,15 @@
 import { Link } from 'react-router-dom';
-import type { LogRecord, Span, TraceDetail } from '../api/types';
+import { useState } from 'react';
+import type { LogRecord, Order, Span, TraceDetail } from '../api/types';
 import { useLogs } from '../api/hooks';
 import { logQueryToSearch } from '../api/params';
 import { t } from '../i18n';
-import { formatDurationUs, formatLocalTime, formatUtcTime } from '../lib/time';
+import { formatDurationUs, formatLocalTime, formatLocalTimeShort, formatUtcTime } from '../lib/time';
 import { serviceColor } from '../lib/waterfall';
 import { LevelChip } from './LevelChip';
 import { EmptyState, ErrorView, LoadingState } from './States';
 
-function traceLogsHref(traceId: string, fromMs: number, toMs: number): string {
+function traceLogsHref(traceId: string, fromMs: number, toMs: number, order: Order = 'desc'): string {
   const search = logQueryToSearch({
     from_ms: fromMs,
     to_ms: toMs,
@@ -18,7 +19,29 @@ function traceLogsHref(traceId: string, fromMs: number, toMs: number): string {
     q: '',
     trace_id: traceId,
     span_id: '',
-    order: 'desc',
+    order,
+    limit: 100,
+  });
+  return `/logs?${search.toString()}`;
+}
+
+function spanLogsHref(
+  traceId: string,
+  spanId: string,
+  fromMs: number,
+  toMs: number,
+  order: Order = 'desc',
+): string {
+  const search = logQueryToSearch({
+    from_ms: fromMs,
+    to_ms: toMs,
+    services: [],
+    instance: '',
+    level_min: 'DEBUG',
+    q: '',
+    trace_id: traceId,
+    span_id: spanId,
+    order,
     limit: 100,
   });
   return `/logs?${search.toString()}`;
@@ -56,15 +79,26 @@ export interface SpanPanelProps {
 
 /** Side panel: span attributes/status + related logs (GET /logs?trace_id&span_id). */
 export function SpanPanel({ span, trace, fromMs, toMs, onOpenLog }: SpanPanelProps): JSX.Element {
+  const [logScope, setLogScope] = useState<'span' | 'trace'>('span');
+  const [logOrder, setLogOrder] = useState<Order>('asc');
+  const [expandedLogId, setExpandedLogId] = useState<string | null>(null);
   const related = useLogs({
     from_ms: fromMs,
     to_ms: toMs,
     services: [],
     level_min: 'DEBUG',
     trace_id: trace.trace_id,
-    span_id: span.span_id,
-    limit: 20,
+    span_id: logScope === 'span' ? span.span_id : '',
+    order: logOrder,
+    limit: 50,
   });
+  const relatedPage = related.data?.pages[0];
+  const relatedLogs = related.data?.pages.flatMap((page) => page.items) ?? [];
+  const moreRelated = Boolean(related.hasNextPage);
+  const relatedHref =
+    logScope === 'span'
+      ? spanLogsHref(trace.trace_id, span.span_id, fromMs, toMs, logOrder)
+      : traceLogsHref(trace.trace_id, fromMs, toMs, logOrder);
   const attrs = Object.entries(span.attrs ?? {});
   const errorType = attrText(span.attrs?.['error.type']);
   const errorMessage = attrText(span.attrs?.['error.message']);
@@ -176,27 +210,101 @@ export function SpanPanel({ span, trace, fromMs, toMs, onOpenLog }: SpanPanelPro
           </table>
         )}
       </section>
-      <section>
-        <h4>{t('Related logs')}</h4>
+      <section className="span-logs" aria-label={t('Related logs')}>
+        <div className="span-logs-head">
+          <h4>{t('Related logs')}</h4>
+          <div className="segmented" role="group" aria-label={t('Related logs scope')}>
+            <button
+              type="button"
+              className="segmented-item"
+              aria-pressed={logScope === 'span'}
+              onClick={() => setLogScope('span')}
+            >
+              {t('This span')}
+            </button>
+            <button
+              type="button"
+              className="segmented-item"
+              aria-pressed={logScope === 'trace'}
+              onClick={() => setLogScope('trace')}
+            >
+              {t('Whole trace')}
+            </button>
+          </div>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={t('Refresh')}
+            title={t('Refresh')}
+            disabled={related.isFetching}
+            onClick={() => void related.refetch()}
+          >
+            ⟳
+          </button>
+        </div>
+        <div className="span-logs-tools">
+          {related.data ? (
+            <span className="muted small">
+              {t('{count} records', { count: relatedLogs.length })}
+              {moreRelated ? '+' : ''}
+            </span>
+          ) : null}
+          {relatedPage?.stats.scan_truncated ? (
+            <span className="badge badge-warn">{t('Scan truncated')}</span>
+          ) : null}
+          {relatedPage?.warnings.includes('recent_gap') ? (
+            <span className="badge badge-warn" title={t('Recent window is incomplete')}>
+              {t('Recent window is incomplete')}
+            </span>
+          ) : null}
+          <button
+            type="button"
+            className="link-button"
+            onClick={() => setLogOrder(logOrder === 'asc' ? 'desc' : 'asc')}
+          >
+            {logOrder === 'asc' ? t('Oldest first') : t('Newest first')}
+          </button>
+          <Link className="link-button" to={relatedHref}>
+            {t('Open all in log search')}
+          </Link>
+        </div>
         {related.isLoading ? <LoadingState /> : null}
         {related.error ? <ErrorView error={related.error} onRetry={() => void related.refetch()} /> : null}
-        {related.data && related.data.pages[0]?.items.length === 0 ? (
-          <EmptyState title={t('No related logs in this window')} />
+        {related.data && relatedLogs.length === 0 ? (
+          <EmptyState
+            title={logScope === 'span' ? t('No logs for this span') : t('No related logs in this window')}
+            hint={
+              logScope === 'span' ? t('Try the whole trace: logs may be attached to other spans.') : undefined
+            }
+          >
+            {logScope === 'span' ? (
+              <button
+                type="button"
+                className="button button-secondary"
+                onClick={() => setLogScope('trace')}
+              >
+                {t('Show whole trace logs')}
+              </button>
+            ) : null}
+          </EmptyState>
         ) : null}
-        {related.data ? (
+        {relatedLogs.length > 0 ? (
           <ul className="related-logs">
-            {related.data.pages
-              .flatMap((page) => page.items)
-              .map((log: LogRecord) => (
+            {relatedLogs.map((log: LogRecord) => {
+              const isOpen = expandedLogId === log.id;
+              return (
                 <li key={log.id}>
                   <button
                     type="button"
                     className="related-log"
-                    onClick={() => onOpenLog(log)}
+                    aria-expanded={isOpen}
+                    onClick={() => setExpandedLogId(isOpen ? null : log.id)}
                     title={log.msg}
                   >
                     <LevelChip level={log.level} />
-                    <span className="muted small">{formatLocalTime(log.ts_us)}</span>
+                    <span className="related-log-time muted small mono" title={formatUtcTime(log.ts_us)}>
+                      {formatLocalTimeShort(log.ts_us)}
+                    </span>
                     <span className="related-log-service muted small">
                       <span
                         className="related-log-dot"
@@ -207,8 +315,34 @@ export function SpanPanel({ span, trace, fromMs, toMs, onOpenLog }: SpanPanelPro
                     </span>
                     <span className="related-log-msg">{log.msg}</span>
                   </button>
+                  {isOpen ? (
+                    <div className="related-log-detail">
+                      <p className="muted small">
+                        {log.instance} · {formatLocalTime(log.ts_us)}
+                      </p>
+                      <pre className="related-log-full">{log.msg}</pre>
+                      {log.error && (log.error.type || log.error.message) ? (
+                        <p className="mono error-text">
+                          {log.error.type ? <strong>{log.error.type}</strong> : null}
+                          {log.error.type && log.error.message ? ': ' : null}
+                          {log.error.message}
+                        </p>
+                      ) : null}
+                      {log.error?.stack ? <pre className="stack-trace">{log.error.stack}</pre> : null}
+                      <div className="related-log-actions">
+                        <button
+                          type="button"
+                          className="button button-secondary"
+                          onClick={() => onOpenLog(log)}
+                        >
+                          {t('Open in log search')}
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
                 </li>
-              ))}
+              );
+            })}
           </ul>
         ) : null}
       </section>

@@ -193,37 +193,69 @@ export function VolumeChart({ series }: { series: StatsPoint[] }): JSX.Element {
   );
 }
 
-function ServiceInstances({ service }: { service: string }): JSX.Element {
+function ServiceInstances({
+  service,
+  fromMs,
+  onOpenInstance,
+}: {
+  service: string;
+  fromMs: number;
+  onOpenInstance: (service: string, instance: string) => void;
+}): JSX.Element {
   const instances = useServiceInstances(service);
   if (instances.isLoading) return <LoadingState />;
   if (instances.error) return <ApiErrorPanel error={instances.error} />;
   const items = instances.data?.items ?? [];
   if (items.length === 0) return <p className="muted small">{t('No instances')}</p>;
   return (
-    <table className="data-table instance-table">
-      <thead>
-        <tr>
-          <th scope="col">{t('Instance')}</th>
-          <th scope="col">{t('Version')}</th>
-          <th scope="col">{t('Language')}</th>
-          <th scope="col">{t('SDK')}</th>
-          <th scope="col">{t('Last seen')}</th>
-          <th scope="col">{t('Log count')}</th>
-        </tr>
-      </thead>
-      <tbody>
-        {items.map((instance) => (
-          <tr key={instance.name}>
-            <td className="mono">{instance.name}</td>
-            <td>{instance.version}</td>
-            <td>{instance.lang}</td>
-            <td className="mono">{instance.sdk}</td>
-            <td title={formatUtcTime(instance.last_seen_us)}>{formatLocalTime(instance.last_seen_us)}</td>
-            <td>{formatCount(instance.log_count)}</td>
+    <>
+      <p className="muted small">{t('Instances are ordered by last report; historical identities stay listed but are not counted as active.')}</p>
+      <table className="data-table instance-table">
+        <thead>
+          <tr>
+            <th scope="col">{t('Instance')}</th>
+            <th scope="col">{t('Status')}</th>
+            <th scope="col">{t('Version')}</th>
+            <th scope="col">{t('Language')}</th>
+            <th scope="col">{t('SDK')}</th>
+            <th scope="col">{t('Last seen')}</th>
+            <th scope="col">{t('Log count')}</th>
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {items.map((instance) => {
+            // last_seen_us is epoch microseconds; fromMs is epoch milliseconds.
+            const active = instance.last_seen_us >= fromMs * 1000;
+            return (
+              <tr key={instance.name} className={active ? '' : 'is-stale'}>
+                <td className="mono">
+                  <button
+                    type="button"
+                    className="link-button instance-link"
+                    title={t('Open logs of instance {instance}', { instance: instance.name })}
+                    onClick={() => onOpenInstance(service, instance.name)}
+                  >
+                    {instance.name}
+                  </button>
+                </td>
+                <td>
+                  <span className={active ? 'badge badge-ok' : 'badge'}>
+                    {active ? t('Active now') : t('Historical')}
+                  </span>
+                </td>
+                <td>{instance.version}</td>
+                <td>{instance.lang}</td>
+                <td className="mono">{instance.sdk}</td>
+                <td title={formatUtcTime(instance.last_seen_us)}>
+                  {formatLocalTime(instance.last_seen_us)}
+                </td>
+                <td>{formatCount(instance.log_count)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </>
   );
 }
 
@@ -263,6 +295,16 @@ export function ServicesPage(): JSX.Element {
       from: String(Math.round(fromMs)),
       to: String(Math.round(toMs)),
       service,
+    });
+    navigate(`/logs?${next.toString()}`);
+  };
+
+  const openInstanceLogs = (service: string, instance: string): void => {
+    const next = new URLSearchParams({
+      from: String(Math.round(fromMs)),
+      to: String(Math.round(toMs)),
+      service,
+      instance,
     });
     navigate(`/logs?${next.toString()}`);
   };
@@ -328,7 +370,12 @@ export function ServicesPage(): JSX.Element {
                     <th scope="col">{t('Log count')}</th>
                     <th scope="col">{t('Warn count')}</th>
                     <th scope="col">{t('Error count')}</th>
-                    <th scope="col">{t('Instances')}</th>
+                    <th
+                      scope="col"
+                      title={t('Active instances seen in this window; historical identities are not counted.')}
+                    >
+                      {t('Active instances')}
+                    </th>
                     <th scope="col">{t('Last seen')}</th>
                     <th scope="col">{t('Language')}</th>
                     <th scope="col" />
@@ -342,7 +389,21 @@ export function ServicesPage(): JSX.Element {
                         <td>{formatCount(service.log_count)}</td>
                         <td>{formatCount(service.warn_count)}</td>
                         <td className="error-text">{formatCount(service.error_count)}</td>
-                        <td>{service.instance_count}</td>
+                        <td
+                          title={t('{active} active in this window · {total} identities ever registered', {
+                            active: formatCount(service.active_instance_count ?? service.instance_count),
+                            total: formatCount(service.instance_count),
+                          })}
+                        >
+                          {formatCount(service.active_instance_count ?? service.instance_count)}
+                          {(service.active_instance_count ?? service.instance_count) !==
+                          service.instance_count ? (
+                            <span className="muted small">
+                              {' / '}
+                              {formatCount(service.instance_count)}
+                            </span>
+                          ) : null}
+                        </td>
                         <td title={formatUtcTime(service.last_seen_us)}>
                           {formatLocalTime(service.last_seen_us)}
                         </td>
@@ -378,8 +439,22 @@ export function ServicesPage(): JSX.Element {
                           <td colSpan={8}>
                             <h3 className="section-title">
                               {t('Instances of {service}', { service: service.name })}
+                              <span className="muted small section-hint">
+                                {t('{active} active in this window · {total} identities ever registered', {
+                                  active: formatCount(
+                                    service.active_instance_count ?? service.instance_count,
+                                  ),
+                                  total: formatCount(service.instance_count),
+                                })}
+                              </span>
                             </h3>
-                            {selected ? <ServiceInstances service={selected.name} /> : null}
+                            {selected ? (
+                              <ServiceInstances
+                                service={selected.name}
+                                fromMs={queryFromMs}
+                                onOpenInstance={openInstanceLogs}
+                              />
+                            ) : null}
                           </td>
                         </tr>
                       ) : null}
@@ -389,6 +464,11 @@ export function ServicesPage(): JSX.Element {
               </table>
               <p className="muted small">
                 {t('Counts come from usage_hourly for the selected window.')}
+              </p>
+              <p className="muted small">
+                {t(
+                  'Instances: active = reported inside the selected window; total = identities ever registered (Kubernetes pod names change on restart).',
+                )}
               </p>
             </div>
           </>

@@ -175,6 +175,16 @@ var instanceInsertColumns = []string{
 // countInstancesSQL counts the instances of a service (cap enforcement).
 const countInstancesSQL = "SELECT COUNT(*) FROM service_instance WHERE service_id = ?"
 
+// oldestInstanceSQL finds the least recently seen instance of a service. When
+// the cap is reached it is evicted to make room for a new identity: on
+// Kubernetes the instance name defaults to the pod hostname, which changes on
+// every restart, so ignoring new sightings forever would freeze the catalog on
+// long-dead pods.
+const oldestInstanceSQL = "SELECT instance, last_seen_us FROM service_instance WHERE service_id = ? " +
+	"ORDER BY last_seen_us ASC, instance ASC LIMIT 1"
+
+const deleteInstanceSQL = "DELETE FROM service_instance WHERE service_id = ? AND instance = ?"
+
 // touchServiceSQL keeps the parent service timestamps monotonic: an instance
 // sighting is also a service sighting (docs/domain-model.md ObserveService).
 const touchServiceSQL = "UPDATE service SET " +
@@ -189,8 +199,10 @@ func (r *ServiceRepository) touchService(ctx context.Context, serviceID, seenUS 
 	return nil
 }
 
-// UpsertInstance implements catalog/domain.ServiceRepository. Sightings beyond
-// catalog.MaxInstancesPerService are ignored.
+// UpsertInstance implements catalog/domain.ServiceRepository. When the service
+// already holds catalog.MaxInstancesPerService instances, the least recently
+// seen one is evicted so constantly changing instance identities (Kubernetes
+// pods) keep registering instead of being ignored forever.
 func (r *ServiceRepository) UpsertInstance(ctx context.Context, inst catalog.Instance) (bool, error) {
 	if inst.ServiceID <= 0 {
 		return false, fmt.Errorf("catalog: invalid service id %d", inst.ServiceID)
@@ -246,8 +258,23 @@ func (r *ServiceRepository) UpsertInstance(ctx context.Context, inst catalog.Ins
 		return false, fmt.Errorf("catalog: count instances of service %d: %w", inst.ServiceID, err)
 	}
 	if count >= catalog.MaxInstancesPerService {
-		// The extra instance is ignored, but the service was still seen.
-		return false, r.touchService(ctx, inst.ServiceID, inst.LastSeenUS)
+		var oldest string
+		var oldestSeen int64
+		err := r.db.QueryRowContext(ctx, oldestInstanceSQL, inst.ServiceID).Scan(&oldest, &oldestSeen)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			// Defensive: the count says the cap is reached but no row is visible.
+			// Fall through and try the insert anyway.
+		case err != nil:
+			return false, fmt.Errorf("catalog: find oldest instance of service %d: %w", inst.ServiceID, err)
+		case oldestSeen > inst.LastSeenUS:
+			// A delayed sighting of an old identity must not evict a newer row.
+			return false, r.touchService(ctx, inst.ServiceID, inst.LastSeenUS)
+		default:
+			if _, err := r.db.ExecContext(ctx, deleteInstanceSQL, inst.ServiceID, oldest); err != nil {
+				return false, fmt.Errorf("catalog: evict instance %q (service %d): %w", oldest, inst.ServiceID, err)
+			}
+		}
 	}
 	// A duplicate key (another node won the race) is ignored.
 	res, err = r.db.ExecContext(ctx,

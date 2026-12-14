@@ -296,13 +296,17 @@ type TraceDetailResponse struct {
 // ServiceSummaryDTO is one item of GET /services (web/src/api/types.ts
 // ServiceSummary).
 type ServiceSummaryDTO struct {
-	Name          string   `json:"name"`
-	LogCount      int64    `json:"log_count"`
-	ErrorCount    int64    `json:"error_count"`
-	WarnCount     int64    `json:"warn_count"`
-	LastSeenUS    int64    `json:"last_seen_us"`
-	InstanceCount int      `json:"instance_count"`
-	Langs         []string `json:"langs"`
+	Name          string `json:"name"`
+	LogCount      int64  `json:"log_count"`
+	ErrorCount    int64  `json:"error_count"`
+	WarnCount     int64  `json:"warn_count"`
+	LastSeenUS    int64  `json:"last_seen_us"`
+	InstanceCount int    `json:"instance_count"`
+	// ActiveInstanceCount is the additive windowed count (docs/api.md §5):
+	// instances seen inside the requested window, unlike InstanceCount which
+	// also includes historical identities (e.g. previous Kubernetes pods).
+	ActiveInstanceCount int      `json:"active_instance_count"`
+	Langs               []string `json:"langs"`
 }
 
 // ServiceListResponse is the body of GET /services (web/src/api/types.ts

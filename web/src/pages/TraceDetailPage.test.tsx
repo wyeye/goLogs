@@ -430,4 +430,40 @@ describe('TraceDetailPage multi-service tracing', () => {
     );
     expect(services).toEqual(expect.arrayContaining(['order-svc', 'inventory-svc']));
   });
+
+  it('switches related logs between the selected span and the whole trace', async () => {
+    const user = userEvent.setup();
+    stub = stubFetch([
+      { path: `/api/v1/traces/${TRACE_ID}`, body: multiDetail },
+      { path: '/api/v1/logs', body: relatedLogs },
+    ]);
+    renderApp([path]);
+
+    const aside = await screen.findByRole('complementary', { name: t('Selected span') });
+    const logCalls = () => stub.calls.filter((call) => call.url.pathname === '/api/v1/logs');
+    await waitFor(() =>
+      expect(logCalls().some((call) => call.url.searchParams.get('span_id'))).toBe(true),
+    );
+
+    await user.click(within(aside).getByRole('button', { name: t('Whole trace') }));
+    await waitFor(() =>
+      expect(
+        logCalls().some(
+          (call) =>
+            !call.url.searchParams.get('span_id') &&
+            call.url.searchParams.get('trace_id') === TRACE_ID,
+        ),
+      ).toBe(true),
+    );
+    expect(within(aside).getByRole('button', { name: t('Whole trace') })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+
+    await user.click(within(aside).getByRole('button', { name: t('This span') }));
+    expect(within(aside).getByRole('button', { name: t('This span') })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+  });
 });

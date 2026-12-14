@@ -36,10 +36,12 @@ import (
 //     traces).
 //   - error_count: the additive per-trace ERROR span count of the trace list
 //     (docs/api.md §4.1).
+//   - active_instance_count: the additive windowed instance count of the
+//     service list (docs/api.md §5); instance_count stays the all-time total.
 var additiveKeys = map[string]bool{
 	"clamped": true, "scan_truncated": true,
 	"service_stats": true, "edges": true, "unreported_calls": true,
-	"error_count": true,
+	"error_count": true, "active_instance_count": true,
 }
 
 // jsonSchema is a value-agnostic shape of decoded JSON.
@@ -261,7 +263,7 @@ func contractDeps() *testDeps {
 		return queryapp.ServiceListResponse{
 			Items: []queryapp.ServiceSummaryDTO{{
 				Name: "order-svc", LogCount: 33103, ErrorCount: 1758, WarnCount: 3769,
-				LastSeenUS: 1796443879153000, InstanceCount: 3, Langs: []string{"java"},
+				LastSeenUS: 1796443879153000, InstanceCount: 3, ActiveInstanceCount: 3, Langs: []string{"java"},
 			}},
 			Window:   queryapp.QueryWindow{FromUS: 1796422290405000, ToUS: 1796443890405000},
 			Warnings: []queryapp.WarningCode{},

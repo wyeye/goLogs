@@ -69,16 +69,28 @@ func (q *Queries) ListServices(ctx context.Context, rng kernel.TimeRange, appID 
 	out := make([]catalog.ServiceSummary, 0, len(services))
 	for _, s := range services {
 		t := totals[s.ID]
+		active := 0
+		for _, in := range byService[s.ID] {
+			// The known lifetime [first_seen, last_seen] must intersect the
+			// window: historical identities (previous Kubernetes pods) must not
+			// inflate the count, and a pod started after a historical window
+			// must not be counted in it. Using the intersection instead of a
+			// strict last_seen <= to also tolerates collector clock skew.
+			if in.LastSeenUS >= rng.FromUS() && in.FirstSeenUS <= rng.ToUS() {
+				active++
+			}
+		}
 		out = append(out, catalog.ServiceSummary{
-			Name:          s.Name,
-			AppID:         s.AppID,
-			Records:       t.Records,
-			Bytes:         t.Bytes,
-			WarnCount:     t.WarnCount,
-			ErrorCount:    t.ErrorCount,
-			InstanceCount: len(byService[s.ID]),
-			LastSeenUS:    s.LastSeenUS,
-			Langs:         catalog.SortedLangs(byService[s.ID]),
+			Name:                s.Name,
+			AppID:               s.AppID,
+			Records:             t.Records,
+			Bytes:               t.Bytes,
+			WarnCount:           t.WarnCount,
+			ErrorCount:          t.ErrorCount,
+			InstanceCount:       len(byService[s.ID]),
+			ActiveInstanceCount: active,
+			LastSeenUS:          s.LastSeenUS,
+			Langs:               catalog.SortedLangs(byService[s.ID]),
 		})
 	}
 	sort.SliceStable(out, func(i, j int) bool {

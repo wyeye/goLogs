@@ -15,6 +15,7 @@ const entry = (name: string, overrides: Partial<NewSavedLogQuery> = {}): NewSave
   name,
   filters: {
     services: ['order-svc'],
+    instance: 'order-svc-1',
     level_min: 'WARN',
     q: 'timeout',
     trace_id: '',
@@ -47,7 +48,9 @@ describe('saved queries storage', () => {
           name: 'good',
           id: 'id-1',
           created_us: NOW_MS * 1000,
-          filters: { services: [], level_min: 'DEBUG', q: '', trace_id: '', span_id: '', order: 'desc' },
+          filters: {
+            services: [], instance: '', level_min: 'DEBUG', q: '', trace_id: '', span_id: '', order: 'desc',
+          },
           window: { kind: 'relative', quick: '1h' },
         },
       ]),
@@ -82,6 +85,7 @@ describe('savedQuerySearch', () => {
     expect(search.get('from')).toBe(String(NOW_MS - 900_000));
     expect(search.get('to')).toBe(String(NOW_MS));
     expect(search.getAll('service')).toEqual(['order-svc']);
+    expect(search.get('instance')).toBe('order-svc-1');
     expect(search.get('level_min')).toBe('WARN');
     expect(search.get('q')).toBe('timeout');
   });

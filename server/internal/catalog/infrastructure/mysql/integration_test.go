@@ -169,10 +169,16 @@ func TestIntegrationInstanceCap(t *testing.T) {
 		ServiceID: serviceID, Instance: "inst-overflow", FirstSeenUS: base, LastSeenUS: base,
 	})
 	require.NoError(t, err)
-	require.False(t, created, "sightings beyond the cap are ignored")
+	require.True(t, created, "the cap evicts the least recently seen instance instead of ignoring the new one")
 	list, err := svc.ListInstances(ctx, serviceID)
 	require.NoError(t, err)
 	require.Len(t, list, catalog.MaxInstancesPerService)
+	names := make(map[string]bool, len(list))
+	for _, in := range list {
+		names[in.Instance] = true
+	}
+	require.True(t, names["inst-overflow"])
+	require.False(t, names["inst-0"], "the oldest identity (inst-0, last seen first) is evicted")
 
 	// An existing instance still updates when the cap is reached.
 	created, err = svc.UpsertInstance(ctx, catalog.Instance{
@@ -292,6 +298,7 @@ func TestIntegrationQueries(t *testing.T) {
 	require.Equal(t, int64(3), items[0].WarnCount)
 	require.Equal(t, int64(3), items[0].ErrorCount)
 	require.Equal(t, 2, items[0].InstanceCount)
+	require.Equal(t, 2, items[0].ActiveInstanceCount)
 	require.Equal(t, []string{"go", "java"}, items[0].Langs)
 	require.Equal(t, int64(hour+2000), items[0].LastSeenUS)
 	require.Equal(t, "pay-svc", items[1].Name)

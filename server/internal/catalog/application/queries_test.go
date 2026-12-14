@@ -35,6 +35,9 @@ func seedCatalog(t *testing.T) (*Queries, *fakeServices, *fakeUsage) {
 	svc.addService(3, 8, "order-svc", t0.Add(3*time.Second).UnixMicro())
 	svc.addInstance(1, "pod-1", "go", "1.0.0", t0.Add(time.Second).UnixMicro())
 	svc.addInstance(1, "pod-2", "java", "2.0.0", t0.Add(2*time.Second).UnixMicro())
+	// A previous (e.g. Kubernetes) pod from long before the window: known but
+	// not active.
+	svc.addInstance(1, "pod-old", "go", "0.9.0", t0.Add(-10*time.Hour).UnixMicro())
 	svc.addInstance(2, "pod-9", "python", "3.0.0", t0.Add(3*time.Second).UnixMicro())
 	// Same instance name in another application (id 3) with a newer sighting.
 	svc.addInstance(3, "pod-1", "go", "1.2.0", t0.Add(9*time.Second).UnixMicro())
@@ -62,11 +65,13 @@ func TestListServices(t *testing.T) {
 	require.Equal(t, int64(1500), order.Bytes)
 	require.Equal(t, int64(3), order.WarnCount)
 	require.Equal(t, int64(3), order.ErrorCount)
-	require.Equal(t, 2, order.InstanceCount)
+	require.Equal(t, 3, order.InstanceCount, "historical identities are still counted")
+	require.Equal(t, 2, order.ActiveInstanceCount, "only instances seen in the window are active")
 	require.Equal(t, []string{"go", "java"}, order.Langs)
 	require.Equal(t, "pay-svc", items[1].Name)
 	require.Equal(t, int64(10), items[1].Records)
 	require.Equal(t, 1, items[1].InstanceCount)
+	require.Equal(t, 1, items[1].ActiveInstanceCount)
 	require.Equal(t, []string{"python"}, items[1].Langs)
 
 	// No app filter: the same service name in app 8 shows up as a second row.
@@ -93,12 +98,13 @@ func TestListInstances(t *testing.T) {
 	q, _, _ := seedCatalog(t)
 	items, err := q.ListInstances(context.Background(), "order-svc")
 	require.NoError(t, err)
-	require.Len(t, items, 2, "instances are merged across applications by name")
+	require.Len(t, items, 3, "instances are merged across applications by name")
 	require.Equal(t, "pod-1", items[0].Name)
 	require.Equal(t, int64(t0.Add(9*time.Second).UnixMicro()), items[0].LastSeenUS)
 	require.Equal(t, "1.2.0", items[0].Version)
 	require.Equal(t, "pod-2", items[1].Name)
 	require.Equal(t, "java", items[1].Lang)
+	require.Equal(t, "pod-old", items[2].Name, "historical instances stay listed by last_seen")
 	require.Zero(t, items[0].LogCount, "usage_hourly has no instance dimension")
 
 	_, err = q.ListInstances(context.Background(), "ghost-svc")

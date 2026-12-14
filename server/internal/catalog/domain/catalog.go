@@ -39,8 +39,8 @@ const (
 	MaxLangLen    = 16
 	MaxSDKLen     = 64
 	// MaxInstancesPerService is the instance cardinality cap of one service:
-	// further sightings are ignored instead of failing ingestion
-	// (docs/domain-model.md §2 Service).
+	// reaching it evicts the least recently seen instance instead of failing
+	// ingestion, so changing identities (Kubernetes pods) keep registering.
 	MaxInstancesPerService = 1000
 )
 
@@ -231,16 +231,23 @@ type UsagePoint struct {
 
 // ServiceSummary is one item of GET /services (web/src/api/types.ts
 // ServiceSummary plus the Catalog fields the UI does not use yet).
+//
+// InstanceCount is the number of instance identities ever registered for the
+// service (historical included: on Kubernetes the pod name, i.e. the default
+// instance, changes on every restart). ActiveInstanceCount counts only the
+// instances whose last sighting falls inside the requested window, which is
+// what the console shows as "active instances".
 type ServiceSummary struct {
-	Name          string   `json:"name"`
-	AppID         int64    `json:"app_id"`
-	Records       int64    `json:"log_count"`
-	Bytes         int64    `json:"bytes"`
-	WarnCount     int64    `json:"warn_count"`
-	ErrorCount    int64    `json:"error_count"`
-	InstanceCount int      `json:"instance_count"`
-	LastSeenUS    int64    `json:"last_seen_us"`
-	Langs         []string `json:"langs"`
+	Name                string   `json:"name"`
+	AppID               int64    `json:"app_id"`
+	Records             int64    `json:"log_count"`
+	Bytes               int64    `json:"bytes"`
+	WarnCount           int64    `json:"warn_count"`
+	ErrorCount          int64    `json:"error_count"`
+	InstanceCount       int      `json:"instance_count"`
+	ActiveInstanceCount int      `json:"active_instance_count"`
+	LastSeenUS          int64    `json:"last_seen_us"`
+	Langs               []string `json:"langs"`
 }
 
 // InstanceSummary is one item of GET /services/{name}/instances.
@@ -279,8 +286,8 @@ type ServiceRepository interface {
 	ListServices(ctx context.Context, appID *int64) ([]Service, error)
 	// UpsertInstance inserts or updates one instance. created reports whether a
 	// new row was inserted; when the service already holds
-	// MaxInstancesPerService instances the sighting is ignored and
-	// created=false, err=nil (docs/domain-model.md §2).
+	// MaxInstancesPerService instances the least recently seen one is evicted
+	// to make room for the new identity (created=true).
 	UpsertInstance(ctx context.Context, inst Instance) (created bool, err error)
 	// ListInstances returns the instances of one service ordered by
 	// (last_seen_us desc, instance asc).

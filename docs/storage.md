@@ -58,7 +58,7 @@ migrations/{mysql,goldendb,postgres}/   # 实际 DDL（由 docs/ddl 定稿后落
 | `app` | 接入应用与配额 | `id` |
 | `app_key` | API Key（仅哈希、展示前缀与最近使用时间 `last_used_us`） | `id`；`key_hash` 唯一 |
 | `service` | 服务 | `id`；`(app_id, name)` 唯一 |
-| `service_instance` | 实例 | `(service_id, instance)` |
+| `service_instance` | 实例（每服务最多 1000 个；达到上限时淘汰最久未上报的实例，保证 K8s 滚动更新时新实例仍能登记） | `(service_id, instance)` |
 | `sampling_rule` | 采样规则 | `id`；`(app_id, service, priority)` 唯一 |
 | `retention_policy` | 保留策略 | `id`；`(app_id, service)` 唯一（`0`/空串表示全局/全部） |
 | `usage_hourly` | 每小时每服务每节点用量（记录数、字节、丢弃、WARN/ERROR 数） | `(service_id, hour_us, node_id)` |
