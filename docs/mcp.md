@@ -1,5 +1,7 @@
 # MCP 只读查询服务
 
+[English](mcp.en.md) | 简体中文
+
 `query` 角色可选挂载一个面向 AI Agent 的 **MCP（Model Context Protocol）Streamable HTTP** 端点
 `POST /mcp`。它让 Agent 以与 Web 页面**完全相同的查询语义**读取日志与链路：同一批 application
 服务、同一套参数解析、同一套窗口策略/游标/响应结构，只是额外支持按令牌做 **service 范围过滤**。

@@ -18,6 +18,7 @@
 |---|---|---|
 | [protocol.md](protocol.md) | 上报协议 v1、字段限额、OTLP/HTTP 映射、W3C 链路传播 | SDK / 业务接入 |
 | [api.md](api.md) | 查询与管理 HTTP API、窗口策略、游标分页、Live Tail SSE、错误码 | 前端 / 后端 |
+| [mcp.md](mcp.md) · [English](mcp.en.md) | 面向 AI Agent 的只读 MCP Streamable HTTP 端点（`POST /mcp`）、工具清单、令牌作用域与限流 | AI Agent / 后端 / 运维 |
 
 ## SDK 与示例
 
@@ -29,6 +30,7 @@
 | [Go SDK README](../sdk/go/README.md) | Go SDK 配置、中间件（`net/http`、`gin`）与行为详情 | Go 接入 |
 | [Java SDK README](../sdk/java/README.md) | Java 多模块 SDK、Logback/Log4j2/Log4j 1.x、Servlet、Spring Boot Starter、`golog-all` | Java 接入 |
 | [Python SDK README](../sdk/python/README.md) | Python SDK 配置、Flask/Django/FastAPI/WSGI 与出站 HTTP 适配 | Python 接入 |
+| [Node.js SDK README](../sdk/node/README.md) | Node.js SDK（`golog-sdk`）配置、pino/Fastify/Express/fetch 适配与 `AsyncLocalStorage` 上下文 | Node.js 接入 |
 | [Web UI README](../web/README.md) | React 18 + TypeScript + Vite 前端架构、本地 Mock API 与嵌入式构建 | 前端 |
 
 ## 运维、压测与发布

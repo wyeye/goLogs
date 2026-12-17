@@ -7,9 +7,12 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/wyeye/goLogs/sdk/go.svg)](https://pkg.go.dev/github.com/wyeye/goLogs/sdk/go)
 [![Maven Central](https://img.shields.io/maven-central/v/io.github.wyeye/golog-core?label=Maven%20Central)](https://central.sonatype.com/namespace/io.github.wyeye)
 [![PyPI](https://img.shields.io/pypi/v/golog-sdk?label=PyPI)](https://pypi.org/project/golog-sdk/)
+[![npm](https://img.shields.io/npm/v/golog-sdk?label=npm)](https://www.npmjs.com/package/golog-sdk)
 [![Container](https://img.shields.io/badge/GHCR-amd64%20%7C%20arm64-2496ED?logo=docker&logoColor=white)](https://github.com/users/wyeye/packages/container/package/gologs)
 
-**goLogs** 是一个面向多语言业务系统（**Go / Java / Python**）的自托管日志与分布式追踪平台，涵盖 SDK 写入、Web UI 检索定位与跨服务追踪链。面向每日 **100 GB 原始日志**规模设计，**仅依赖 MySQL / GoldenDB + Redis + S3 兼容对象存储**，无需引入 Kafka、Elasticsearch 或 ClickHouse。
+**goLogs** 是一个面向多语言业务系统（**Go / Java / Python / Node.js**）的自托管日志与分布式追踪平台，涵盖 SDK 写入、Web UI 检索定位与跨服务追踪链。面向每日 **100 GB 原始日志**规模设计，**仅依赖 MySQL / GoldenDB + Redis + S3 兼容对象存储**（单机部署可用本地目录替代 S3），无需引入 Kafka、Elasticsearch 或 ClickHouse。
+
+![goLogs 分布式链路瀑布图与跨服务调用拓扑](docs/images/ui-trace.png)
 
 ---
 
@@ -24,9 +27,10 @@
   - **Go**：`log/slog` Handler、`net/http` 与 `gin`（独立 module）中间件、`WrapTransport` 出站传播。
   - **Java**：`golog-core`（零第三方依赖，JDK 8+）、Logback、Log4j2、传统 Log4j 1.x、`javax`/`jakarta` Servlet Filter、Spring Boot 2 & 3 Starter，以及面向传统/非 Boot 项目的单 jar 聚合包 `golog-all`。
   - **Python**：纯标准库核心（`logging.Handler`、`contextvars`、支持 `fork` 多进程安全），可选适配 Flask、Django、FastAPI/Starlette、WSGI 及 `requests`/`httpx`/`aiohttp`。
+  - **Node.js**：运行时零依赖（`golog-sdk`，Node 20+，ESM + CJS + TypeScript 类型声明）、基于 `AsyncLocalStorage` 的上下文传播，可选适配 pino、Fastify、Express/Connect（`node:http`）与出站 `fetch`。
   - **OpenTelemetry 兼容**：Collector 原生支持 OTLP/HTTP（`/v1/logs`、`/v1/traces`，protobuf 或 JSON），全链路遵循 W3C `traceparent`/`tracestate`。
 - **可离线运行的 Web 控制台**：React 18 + TypeScript + Vite 构建，静态资源全部本地打包、无外部 CDN 依赖；提供日志检索、Live Tail（SSE）、链路瀑布图与跨服务调用拓扑、日志上下文、服务概览、存储用量（关系库、S3 / 本地磁盘与 Redis 内存各用多少，库与对象存储按应用、服务拆分）与管理台。
-- **面向 Agent 的 MCP 端点（可选）**：`POST /mcp` 提供只读、无状态的 MCP Streamable HTTP 服务，让 AI Agent 以与 Web 控制台完全相同的语义查询日志、上下文、链路、服务与统计，支持按令牌的 service 范围过滤、审计与限流（[docs/mcp.md](docs/mcp.md)）。
+- **面向 Agent 的 MCP 端点（可选）**：`POST /mcp` 提供只读、无状态的 MCP Streamable HTTP 服务，让 AI Agent 以与 Web 控制台完全相同的语义查询日志、上下文、链路、服务与统计，支持按令牌的 service 范围过滤、审计与限流（[AI Agent MCP 快速接入](#ai-agent-mcp-快速接入) · [docs/mcp.md](docs/mcp.md)）。
 - **生产级护栏**：Go 类型层面强制所有查询必带时间范围（`TimeRange`）、查询窗口与扫描预算控制、按应用限流与日配额、DBA 预建表工具（`golog-ddl`）、死信隔离区以及从 S3 回填缺失热表的 `backfill-hot` 命令。
 
 ---
@@ -42,13 +46,10 @@
 
 ## Web 控制台预览
 
-内嵌于 `golog-server` 二进制中的 React 18 + TypeScript + Vite 控制台，静态资源完全本地打包（无外部 CDN），支持浅色/深色主题与中英文切换。
+内嵌于 `golog-server` 二进制中的 React 18 + TypeScript + Vite 控制台，静态资源完全本地打包（无外部 CDN），支持浅色/深色主题与中英文切换。除首页顶部展示的分布式链路瀑布图与跨服务调用拓扑外，还提供：
 
 ### 日志检索与结构化堆栈定位
 ![日志检索界面](docs/images/ui-logs.png)
-
-### 分布式链路瀑布图与跨服务调用拓扑
-![链路详情瀑布图](docs/images/ui-trace.png)
 
 ### 服务概览与每小时日志用量
 ![服务概览界面](docs/images/ui-services.png)
@@ -197,6 +198,58 @@ make e2e
 
 ---
 
+## AI Agent MCP 快速接入
+
+`query` 角色可选开启只读、无状态的 **MCP Streamable HTTP** 端点 `POST /mcp`（默认关闭），让 AI 编程与运维 Agent 以与 Web 控制台完全一致的查询语义排查线上问题。
+
+### 1. 在 `golog.yaml` 中启用 `query.mcp`
+
+```yaml
+query:
+  mcp:
+    enabled: true
+    max_result_bytes: 65536       # 单次返回字节上限，超限时从列表尾部裁剪并附带 truncated=true 与翻页提示
+    default_limit: 20             # 省略 limit 时的默认页大小
+    rate_limit_per_min: 60        # 每 token 每分钟 tools/call 次数（0 = 不限）
+    tokens:
+      - name: ci-agent            # 审计日志标识（绝不打印令牌明文）
+        token: "replace-with-a-real-16+-char-token" # 或 token_file: /etc/golog/mcp-agent.token
+        apps: ["order-platform"]  # 展开为该应用下注册的服务（["*"] 表示全权限）
+        services: ["pay-svc"]     # 与 apps 取并集；apps 与 services 至少填一个
+```
+
+### 2. 配置 Claude Code / Cursor 或任意 Streamable HTTP MCP 客户端
+
+```json
+{
+  "mcpServers": {
+    "golog": {
+      "type": "http",
+      "url": "https://golog.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer <mcp_token>"
+      }
+    }
+  }
+}
+```
+
+或通过 Claude Code CLI 一行添加：
+
+```bash
+claude mcp add --transport http golog https://golog.example.com/mcp \
+  --header "Authorization: Bearer <mcp_token>"
+```
+
+### 3. 9 个只读工具与安全护栏
+
+- **9 个只读工具**：`search_logs`、`get_log`、`get_log_context`、`search_traces`、`get_trace`、`list_services`、`list_service_instances`、`stats_overview`、`get_server_time`。
+- **内置护栏**：独立于控制台令牌的专属 Bearer 鉴权、强制按令牌配置 `apps`/`services` 服务白名单、强制时间范围与查询窗口上限、按令牌限流（`rate_limit_per_min`）、结果字节上限尾部裁剪（`max_result_bytes`）与游标翻页提示、Origin 校验防 DNS rebinding，以及每次调用的结构化审计日志（`access audit: mcp tools/call`）。
+
+完整协议细节、作用域规则与安全说明见 **[docs/mcp.md](docs/mcp.md)**（[English](docs/mcp.en.md)）。
+
+---
+
 ## 生产部署概览
 
 生产环境由 DBA 使用 `golog-ddl` 预建表（应用数据库账号仅需 DML 权限），并按角色拆分部署：
@@ -240,7 +293,7 @@ golog-server --config /etc/golog/golog.yaml --roles compactor,retention
 
 ## 项目状态与验证
 
-- **已完成**：服务端全部角色、Go/Java/Python 三语言 SDK、内嵌 Web UI、跨语言示例、单元/竞态/集成测试（`make ci`）以及全链路端到端验证（`make e2e`）。
+- **已完成**：服务端全部角色、Go / Java / Python / Node.js 四语言 SDK、内嵌 Web UI、跨语言示例、单元/竞态/集成测试（`make ci`）以及全链路端到端验证（`make e2e`）。
 - **合成数据容量压测**（[docs/loadtest.md](docs/loadtest.md)）：单进程 `--roles all` 通过 2,300 条/秒持续 10 分钟（约合 200 GB/天）+ 12,000 条/秒峰值（以及 40,000 条/秒短时上探），S3 分段清单与热表零丢失核对一致。
 - **待真实生产环境验证**：GoldenDB 真实可写库兼容性 spike（[docs/ddl/goldendb/README.md](docs/ddl/goldendb/README.md)）与真实业务日志样本验证（压缩比、词元索引/Bloom 饱和率、真实 S3 并发 Range GET 延迟）。
 
@@ -253,7 +306,7 @@ golog-server --config /etc/golog/golog.yaml --roles compactor,retention
 | 主题 | 文档 |
 |---|---|
 | 架构与存储 | [docs/architecture.md](docs/architecture.md) · [docs/storage.md](docs/storage.md) · [docs/glseg.md](docs/glseg.md) · [docs/ddl/mysql/](docs/ddl/mysql/) |
-| 上报协议与查询 API | [docs/protocol.md](docs/protocol.md) · [docs/api.md](docs/api.md) |
+| 上报协议、查询 API 与 MCP | [docs/protocol.md](docs/protocol.md) · [docs/api.md](docs/api.md) · [docs/mcp.md](docs/mcp.md)（[English](docs/mcp.en.md)） |
 | SDK 接入与示例 | [docs/sdk-quickstart.md](docs/sdk-quickstart.md) · [docs/sdk-design.md](docs/sdk-design.md) · [docs/examples.md](docs/examples.md) |
 | 运维、压测与发布 | [docs/operations.md](docs/operations.md) · [docs/loadtest.md](docs/loadtest.md) · [docs/release.md](docs/release.md) |
 

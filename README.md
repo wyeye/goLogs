@@ -7,26 +7,30 @@ English | [简体中文](README.zh-CN.md)
 [![Go Reference](https://pkg.go.dev/badge/github.com/wyeye/goLogs/sdk/go.svg)](https://pkg.go.dev/github.com/wyeye/goLogs/sdk/go)
 [![Maven Central](https://img.shields.io/maven-central/v/io.github.wyeye/golog-core?label=Maven%20Central)](https://central.sonatype.com/namespace/io.github.wyeye)
 [![PyPI](https://img.shields.io/pypi/v/golog-sdk?label=PyPI)](https://pypi.org/project/golog-sdk/)
+[![npm](https://img.shields.io/npm/v/golog-sdk?label=npm)](https://www.npmjs.com/package/golog-sdk)
 [![Container](https://img.shields.io/badge/GHCR-amd64%20%7C%20arm64-2496ED?logo=docker&logoColor=white)](https://github.com/users/wyeye/packages/container/package/gologs)
 
-**goLogs** is a self-hosted logging and distributed tracing platform for multi-language services (**Go**, **Java**, **Python**). It is engineered to handle ~100 GB/day of raw logs using only **MySQL / GoldenDB + Redis + S3-compatible object storage** — no Kafka, Elasticsearch, or ClickHouse required.
+**goLogs** is a self-hosted logging and distributed tracing platform for multi-language services (**Go**, **Java**, **Python**, and **Node.js**). It is engineered to handle ~100 GB/day of raw logs using only **MySQL 8.0 + Redis 7 + S3-compatible object storage** (or local disk for single-node installs) — no Kafka, Elasticsearch, or ClickHouse required.
+
+![goLogs Distributed Trace Waterfall & Cross-Service Call Graph](docs/images/ui-trace.png)
 
 ---
 
 ## Key Features
 
-- **Minimal Infrastructure Footprint**: Built exclusively on MySQL 8.0 / GoldenDB (metadata, segment manifests, hot tables), Redis 7 (durable Streams buffer, dedupe, quotas, leases, Live Tail Pub/Sub), and S3-compatible object storage. For a single-node install the object store can be replaced by a local directory (`storage.type: local`, no S3 required; constraints in [docs/operations.md](docs/operations.md) §2.3).
+- **Minimal Infrastructure Footprint**: Built exclusively on MySQL 8.0 (metadata, segment manifests, hot tables), Redis 7 (durable Streams buffer, dedupe, quotas, leases, Live Tail Pub/Sub), and S3-compatible object storage. For a single-node install the object store can be replaced by a local directory (`storage.type: local`, no S3 required; constraints in [docs/operations.md](docs/operations.md) §2.3).
 - **Hot/Cold Tiered Storage (`glseg v2`)**:
   - **Cold / Full Source of Truth (S3)**: All logs and spans are packed into immutable columnar `.glseg` v2 segments with zstd-compressed column groups, block-level token inverted indexes, Bloom filters, predicate pushdown, lazy materialization, and SLRU block / tiered footer caches (default 180-day retention).
-  - **Hot Path (MySQL / GoldenDB)**: `WARN+` logs and sampled/error spans are indexed into daily hot tables (`log_hot_YYYYMMDD`, `span_hot_YYYYMMDD`) for sub-second retrieval (default 15-day retention).
+  - **Hot Path (MySQL)**: `WARN+` logs and sampled/error spans are indexed into daily hot tables (`log_hot_YYYYMMDD`, `span_hot_YYYYMMDD`) for sub-second retrieval (default 15-day retention).
 - **Single Static Binary with Role Splitting**: `golog-server` embeds the React Web UI via `go:embed`. Run `--roles all` for development or split across `collector`, `chunker`, `indexer`, `compactor`, `retention`, and `query` in production.
 - **Zero-Dependency Core SDKs + OTLP**:
   - **Go**: `log/slog` handler, `net/http` and `gin` middleware, outbound `http.RoundTripper` propagation.
   - **Java**: `golog-core` (zero deps, JDK 8+), Logback, Log4j2, legacy Log4j 1.x, Servlet filters (`javax` & `jakarta`), Spring Boot 2 & 3 starters, and a single shaded `golog-all` JAR for non-Boot/legacy deployments.
   - **Python**: Pure standard-library core (`logging.Handler`, `contextvars`, fork-safe) with optional adapters for Flask, Django, FastAPI/Starlette, WSGI, `requests`, `httpx`, and `aiohttp`.
+  - **Node.js**: Zero runtime dependencies (`golog-sdk`, Node 20+, ESM + CJS + TypeScript types), `AsyncLocalStorage` context propagation, and optional adapters for pino, Fastify, Express/Connect (`node:http`), and outbound `fetch`.
   - **OpenTelemetry Compatible**: Collector natively accepts OTLP/HTTP on `/v1/logs` and `/v1/traces` (protobuf or JSON) and propagates W3C `traceparent`/`tracestate`.
 - **Offline-Ready Web Console**: Embedded React 18 + TypeScript + Vite UI with zero external CDN dependencies — log search, Live Tail (SSE), trace waterfall with cross-service edges, log context drawer, service overview, storage usage (database, S3/local disk and Redis memory; database and object storage split per application and service), and admin console.
-- **Agent-Ready MCP Endpoint (optional)**: a read-only, stateless MCP Streamable HTTP endpoint at `POST /mcp` exposes the same queries as the Web console (logs, context, traces, services, stats) to AI agents, with per-token service scoping, auditing and rate limits ([docs/mcp.md](docs/mcp.md)).
+- **Agent-Ready MCP Endpoint (optional)**: a read-only, stateless MCP Streamable HTTP endpoint at `POST /mcp` exposes the same queries as the Web console (logs, context, traces, services, stats) to AI agents, with per-token service scoping, auditing and rate limits ([AI Agent MCP Quickstart](#ai-agent-mcp-quickstart) · [docs/mcp.en.md](docs/mcp.en.md)).
 - **Production Guardrails**: Mandatory time range enforced at the Go type level (`TimeRange`), query window & scan budgets, per-application rate limits & daily quotas, DBA pre-created table workflow (`golog-ddl`), dead-letter quarantine, and hot-table gap backfill from S3 (`golog-server backfill-hot`).
 
 ---
@@ -42,13 +46,10 @@ English | [简体中文](README.zh-CN.md)
 
 ## Web Console
 
-The embedded React 18 + TypeScript + Vite console ships inside `golog-server` with zero external CDN dependencies and supports both Light/Dark themes and English/Chinese UI switching.
+The embedded React 18 + TypeScript + Vite console ships inside `golog-server` with zero external CDN dependencies and supports both Light/Dark themes and English/Chinese UI switching. Alongside the distributed trace waterfall shown above, it includes:
 
 ### Log Search & Structured Stack Inspection
 ![Log Search](docs/images/ui-logs.png)
-
-### Distributed Trace Waterfall & Cross-Service Call Graph
-![Trace Waterfall](docs/images/ui-trace.png)
 
 ### Service Overview & Hourly Volume
 ![Service Overview](docs/images/ui-services.png)
@@ -197,9 +198,61 @@ See [docs/sdk-quickstart.md](docs/sdk-quickstart.md) for the one-page onboarding
 
 ---
 
+## AI Agent MCP Quickstart
+
+The `query` role includes an optional, read-only, stateless **MCP Streamable HTTP** endpoint at `POST /mcp` (off by default), so AI coding/ops agents can investigate incidents using the exact same query semantics as the Web Console.
+
+### 1. Enable `query.mcp` in `golog.yaml`
+
+```yaml
+query:
+  mcp:
+    enabled: true
+    max_result_bytes: 65536       # tail-trims oversized list responses with truncated=true + hint
+    default_limit: 20             # page size when limit is omitted
+    rate_limit_per_min: 60        # tools/call per token per minute (0 = unlimited)
+    tokens:
+      - name: ci-agent            # audit log identifier (never logs the token)
+        token: "replace-with-a-real-16+-char-token" # or token_file: /etc/golog/mcp-agent.token
+        apps: ["order-platform"]  # expanded to registered services (or ["*"] for all)
+        services: ["pay-svc"]     # unioned with apps; at least one of apps/services is required
+```
+
+### 2. Connect Claude Code, Cursor, or Any Streamable HTTP MCP Client
+
+```json
+{
+  "mcpServers": {
+    "golog": {
+      "type": "http",
+      "url": "https://golog.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer <mcp_token>"
+      }
+    }
+  }
+}
+```
+
+Or via the Claude Code CLI:
+
+```bash
+claude mcp add --transport http golog https://golog.example.com/mcp \
+  --header "Authorization: Bearer <mcp_token>"
+```
+
+### 3. Read-Only Tools & Guardrails
+
+- **9 read-only tools**: `search_logs`, `get_log`, `get_log_context`, `search_traces`, `get_trace`, `list_services`, `list_service_instances`, `stats_overview`, and `get_server_time`.
+- **Built-in guardrails**: dedicated MCP Bearer tokens (isolated from console tokens) with mandatory per-token `apps`/`services` allowlists, mandatory time-range and query-window enforcement, per-token rate limiting (`rate_limit_per_min`), byte-cap truncation (`max_result_bytes`) with cursor pagination hints, Origin checks against DNS rebinding, and structured audit logs (`access audit: mcp tools/call`).
+
+See **[docs/mcp.en.md](docs/mcp.en.md)** for the full protocol, scoping rules, and security reference.
+
+---
+
 ## Production Deployment Overview
 
-In production, split `golog-server` roles and have your DBA pre-create tables via `golog-ddl` (the application DB account only needs DML permissions):
+In production, split `golog-server` roles and have your DBA pre-create tables via `golog-ddl` (the application DB account only needs DML permissions; MySQL 8.0 is the primary target, with MySQL-compatible distributed database support such as GoldenDB via `--dialect` — see [docs/ddl/goldendb/README.md](docs/ddl/goldendb/README.md)):
 
 ```bash
 # Generate static + daily hot-table DDL for DBA execution
@@ -240,7 +293,7 @@ Full deployment, configuration reference, Prometheus metrics, security hardening
 
 ## Status & Verification
 
-- **Implemented & Verified**: Full server (`collector`, `chunker`, `indexer`, `compactor`, `retention`, `query`), Go/Java/Python SDKs, embedded Web UI, cross-language examples, unit/race/integration tests (`make ci`), and automated E2E (`make e2e`).
+- **Implemented & Verified**: Full server (`collector`, `chunker`, `indexer`, `compactor`, `retention`, `query`), Go/Java/Python/Node.js SDKs, embedded Web UI, cross-language examples, unit/race/integration tests (`make ci`), and automated E2E (`make e2e`).
 - **Synthetic Load Test** ([docs/loadtest.md](docs/loadtest.md)): Single-process `--roles all` sustained 2,300 logs/s for 10 minutes (~200 GB/day equivalent) plus 12,000 logs/s peak (and 40,000 logs/s short burst) with zero data loss verified across S3 manifests and hot tables.
 - **Pending Production Validation**: Real GoldenDB environment compatibility spike ([docs/ddl/goldendb/README.md](docs/ddl/goldendb/README.md)) and real-world production log corpus benchmarking (compression ratio, token index / Bloom saturation, real S3 concurrent Range GET latency).
 
@@ -248,12 +301,12 @@ Full deployment, configuration reference, Prometheus metrics, security hardening
 
 ## Documentation
 
-Full index: **[docs/README.md](docs/README.md)** *(detailed technical & operations references are in Chinese)*.
+Full index: **[docs/README.md](docs/README.md)** *(detailed technical & operations references are in Chinese; the MCP guide is available in both English and Chinese)*.
 
 | Topic | Document |
 |---|---|
 | Architecture & Storage | [docs/architecture.md](docs/architecture.md) · [docs/storage.md](docs/storage.md) · [docs/glseg.md](docs/glseg.md) · [docs/ddl/mysql/](docs/ddl/mysql/) |
-| Protocol & HTTP API | [docs/protocol.md](docs/protocol.md) · [docs/api.md](docs/api.md) |
+| Protocol, HTTP API & MCP | [docs/protocol.md](docs/protocol.md) · [docs/api.md](docs/api.md) · [docs/mcp.en.md](docs/mcp.en.md) ([中文](docs/mcp.md)) |
 | SDK Onboarding & Examples | [docs/sdk-quickstart.md](docs/sdk-quickstart.md) · [docs/sdk-design.md](docs/sdk-design.md) · [docs/examples.md](docs/examples.md) |
 | Operations, Load Testing & Release | [docs/operations.md](docs/operations.md) · [docs/loadtest.md](docs/loadtest.md) · [docs/release.md](docs/release.md) |
 
