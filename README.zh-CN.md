@@ -7,7 +7,7 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/wyeye/goLogs/sdk/go.svg)](https://pkg.go.dev/github.com/wyeye/goLogs/sdk/go)
 [![Maven Central](https://img.shields.io/maven-central/v/io.github.wyeye/golog-core?label=Maven%20Central)](https://central.sonatype.com/namespace/io.github.wyeye)
 [![PyPI](https://img.shields.io/pypi/v/golog-sdk?label=PyPI)](https://pypi.org/project/golog-sdk/)
-[![npm](https://img.shields.io/npm/v/golog-sdk?label=npm)](https://www.npmjs.com/package/golog-sdk)
+[![GitHub Packages](https://img.shields.io/badge/GitHub_Packages-@wyeye%2Fgolog--sdk_0.1.0-2496ED?logo=npm&logoColor=white)](https://github.com/wyeye/goLogs/pkgs/npm/golog-sdk)
 [![Container](https://img.shields.io/badge/GHCR-amd64%20%7C%20arm64-2496ED?logo=docker&logoColor=white)](https://github.com/users/wyeye/packages/container/package/gologs)
 
 **goLogs** 是一个面向多语言业务系统（**Go / Java / Python / Node.js**）的自托管日志与分布式追踪平台，涵盖 SDK 写入、Web UI 检索定位与跨服务追踪链。面向每日 **100 GB 原始日志**规模设计，**仅依赖 MySQL / GoldenDB + Redis + S3 兼容对象存储**（单机部署可用本地目录替代 S3），无需引入 Kafka、Elasticsearch 或 ClickHouse。
@@ -27,7 +27,7 @@
   - **Go**：`log/slog` Handler、`net/http` 与 `gin`（独立 module）中间件、`WrapTransport` 出站传播。
   - **Java**：`golog-core`（零第三方依赖，JDK 8+）、Logback、Log4j2、传统 Log4j 1.x、`javax`/`jakarta` Servlet Filter、Spring Boot 2 & 3 Starter，以及面向传统/非 Boot 项目的单 jar 聚合包 `golog-all`。
   - **Python**：纯标准库核心（`logging.Handler`、`contextvars`、支持 `fork` 多进程安全），可选适配 Flask、Django、FastAPI/Starlette、WSGI 及 `requests`/`httpx`/`aiohttp`。
-  - **Node.js**：运行时零依赖（`golog-sdk`，Node 20+，ESM + CJS + TypeScript 类型声明）、基于 `AsyncLocalStorage` 的上下文传播，可选适配 pino、Fastify、Express/Connect（`node:http`）与出站 `fetch`。
+  - **Node.js**：运行时零依赖（`@wyeye/golog-sdk`，Node 20+，ESM + CJS + TypeScript 类型声明）、基于 `AsyncLocalStorage` 的上下文传播，可选适配 pino、Fastify、Express/Connect（`node:http`）与出站 `fetch`。
   - **OpenTelemetry 兼容**：Collector 原生支持 OTLP/HTTP（`/v1/logs`、`/v1/traces`，protobuf 或 JSON），全链路遵循 W3C `traceparent`/`tracestate`。
 - **可离线运行的 Web 控制台**：React 18 + TypeScript + Vite 构建，静态资源全部本地打包、无外部 CDN 依赖；提供日志检索、Live Tail（SSE）、链路瀑布图与跨服务调用拓扑、日志上下文、服务概览、存储用量（关系库、S3 / 本地磁盘与 Redis 内存各用多少，库与对象存储按应用、服务拆分）与管理台。
 - **面向 Agent 的 MCP 端点（可选）**：`POST /mcp` 提供只读、无状态的 MCP Streamable HTTP 服务，让 AI Agent 以与 Web 控制台完全相同的语义查询日志、上下文、链路、服务与统计，支持按令牌的 service 范围过滤、审计与限流（[AI Agent MCP 快速接入](#ai-agent-mcp-快速接入) · [docs/mcp.md](docs/mcp.md)）。
@@ -151,9 +151,9 @@ make e2e
   ```
 - **Node.js**（pino + Fastify + 出站 `fetch`，详见 [sdk/node/README.md](sdk/node/README.md)）：
   ```ts
-  import * as golog from 'golog-sdk';
-  import { createPinoStream } from 'golog-sdk/pino';
-  import { gologFastify } from 'golog-sdk/fastify';
+  import * as golog from '@wyeye/golog-sdk';        // 装 tarball / npmjs 包时为 'golog-sdk'
+  import { createPinoStream } from '@wyeye/golog-sdk/pino';
+  import { gologFastify } from '@wyeye/golog-sdk/fastify';
   golog.init();                                  // 读 GOLOG_*
   // pino({}, pino.multistream([{ stream: process.stdout }, { stream: createPinoStream() }]))
   await app.register(gologFastify);              // 每个请求一个 SERVER span
@@ -186,12 +186,25 @@ make e2e
 | **Node.js** | Node 20+，pino、Fastify、Express/Connect（`node:http`）、`fetch` | 运行时零依赖；`AsyncLocalStorage` 上下文；ESM + CJS + 类型声明 | [sdk/node/README.md](sdk/node/README.md) |
 | **OTLP** | 任意 OpenTelemetry SDK / Java Agent | 通过 `POST /v1/logs` 与 `POST /v1/traces` 零代码接入 | [docs/protocol.md](docs/protocol.md) |
 
-**快速安装（`v0.1.0` 已发布至公网仓库）**（自动发版说明见 [docs/release.md](docs/release.md)）：
+**快速安装（`v0.1.0`；Node.js SDK 发布在 GitHub Packages，其余仓库均为公网）**（自动发版说明见 [docs/release.md](docs/release.md)）：
 
 - **Go**：`go get github.com/wyeye/goLogs/sdk/go@v0.1.0`（Gin 适配：`go get github.com/wyeye/goLogs/sdk/go/middleware/gin@v0.1.0`）
 - **Java（Maven Central）**：`io.github.wyeye:golog-spring-boot3-starter:0.1.0` / `golog-spring-boot2-starter:0.1.0` / `golog-all:0.1.0`
 - **Python（PyPI）**：`pip install golog-sdk`（可选扩展：`[flask]`、`[django]`、`[fastapi]`、`[requests]`、`[httpx]`、`[aiohttp]`）
-- **Node.js（npm）**：`npm install golog-sdk`（核心零运行时依赖；适配器通过 `golog-sdk/pino`、`/fastify`、`/http`、`/fetch` 子路径导入）
+- **Node.js（GitHub Packages）**：先把 `@wyeye` 指向 GitHub Packages，再安装 `@wyeye/golog-sdk@0.1.0`：
+
+  ```bash
+  echo "@wyeye:registry=https://npm.pkg.github.com" >> .npmrc
+  npm install @wyeye/golog-sdk
+  ```
+
+  即使包已设为公开，GitHub Packages 仍要求一个带 `read:packages` 权限的 GitHub Token，`.npmrc` 请不要提交到 git：
+
+  ```bash
+  echo "//npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}" >> .npmrc
+  ```
+
+  免登录替代方案：直接安装 `sdk/node/v0.1.0` Release 上的 tarball：`npm install https://github.com/wyeye/goLogs/releases/download/sdk/node/v0.1.0/golog-sdk-0.1.0.tgz`（该 tarball 仍使用不带 scope 的包名 `golog-sdk`，导入路径相应为 `golog-sdk`）。后续会继续发布到公网 npmjs；核心零运行时依赖，适配器位于 `@wyeye/golog-sdk/pino`、`/fastify`、`/http`、`/fetch`。
 - **容器镜像（GHCR，`linux/amd64` + `linux/arm64`）**：`docker pull ghcr.io/wyeye/gologs:0.1.0`
 
 完整接入一页纸与版本兼容矩阵见 [docs/sdk-quickstart.md](docs/sdk-quickstart.md)，SDK 详细设计见 [docs/sdk-design.md](docs/sdk-design.md)。
@@ -282,7 +295,7 @@ golog-server --config /etc/golog/golog.yaml --roles compactor,retention
 | [`sdk/go/`](sdk/go/) | Go SDK（核心、`middleware/nethttp`、`middleware/gin`） |
 | [`sdk/java/`](sdk/java/) | Java Maven 多模块 SDK（`core`、`logback`、`log4j2`、`log4j1`、`servlet-javax/jakarta`、`spring-boot2/3-starter`、`golog-all`） |
 | [`sdk/python/`](sdk/python/) | Python SDK（`golog-sdk`）及可选框架适配器 |
-| [`sdk/node/`](sdk/node/) | Node.js SDK（npm `golog-sdk`），含 pino / Fastify / Express / fetch 适配器 |
+| [`sdk/node/`](sdk/node/) | Node.js SDK（GitHub Packages 上的 `@wyeye/golog-sdk`），含 pino / Fastify / Express / fetch 适配器 |
 | [`web/`](web/) | React 18 + TypeScript + Vite 控制台及无依赖 Mock API（`npm run mock`） |
 | [`examples/`](examples/) | 跨语言微服务示例（`java-legacy`、`java-gateway`、`go-inventory`、`py-pricing`） |
 | [`deploy/`](deploy/) | 多阶段 `Dockerfile`、`docker-compose.yml`、`docker-compose.full.yml`、`golog.example.yaml` |

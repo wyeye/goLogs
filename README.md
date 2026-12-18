@@ -7,7 +7,7 @@ English | [简体中文](README.zh-CN.md)
 [![Go Reference](https://pkg.go.dev/badge/github.com/wyeye/goLogs/sdk/go.svg)](https://pkg.go.dev/github.com/wyeye/goLogs/sdk/go)
 [![Maven Central](https://img.shields.io/maven-central/v/io.github.wyeye/golog-core?label=Maven%20Central)](https://central.sonatype.com/namespace/io.github.wyeye)
 [![PyPI](https://img.shields.io/pypi/v/golog-sdk?label=PyPI)](https://pypi.org/project/golog-sdk/)
-[![npm](https://img.shields.io/npm/v/golog-sdk?label=npm)](https://www.npmjs.com/package/golog-sdk)
+[![GitHub Packages](https://img.shields.io/badge/GitHub_Packages-@wyeye%2Fgolog--sdk_0.1.0-2496ED?logo=npm&logoColor=white)](https://github.com/wyeye/goLogs/pkgs/npm/golog-sdk)
 [![Container](https://img.shields.io/badge/GHCR-amd64%20%7C%20arm64-2496ED?logo=docker&logoColor=white)](https://github.com/users/wyeye/packages/container/package/gologs)
 
 **goLogs** is a self-hosted logging and distributed tracing platform for multi-language services (**Go**, **Java**, **Python**, and **Node.js**). It is engineered to handle ~100 GB/day of raw logs using only **MySQL 8.0 + Redis 7 + S3-compatible object storage** (or local disk for single-node installs) — no Kafka, Elasticsearch, or ClickHouse required.
@@ -27,7 +27,7 @@ English | [简体中文](README.zh-CN.md)
   - **Go**: `log/slog` handler, `net/http` and `gin` middleware, outbound `http.RoundTripper` propagation.
   - **Java**: `golog-core` (zero deps, JDK 8+), Logback, Log4j2, legacy Log4j 1.x, Servlet filters (`javax` & `jakarta`), Spring Boot 2 & 3 starters, and a single shaded `golog-all` JAR for non-Boot/legacy deployments.
   - **Python**: Pure standard-library core (`logging.Handler`, `contextvars`, fork-safe) with optional adapters for Flask, Django, FastAPI/Starlette, WSGI, `requests`, `httpx`, and `aiohttp`.
-  - **Node.js**: Zero runtime dependencies (`golog-sdk`, Node 20+, ESM + CJS + TypeScript types), `AsyncLocalStorage` context propagation, and optional adapters for pino, Fastify, Express/Connect (`node:http`), and outbound `fetch`.
+  - **Node.js**: Zero runtime dependencies (`@wyeye/golog-sdk`, Node 20+, ESM + CJS + TypeScript types), `AsyncLocalStorage` context propagation, and optional adapters for pino, Fastify, Express/Connect (`node:http`), and outbound `fetch`.
   - **OpenTelemetry Compatible**: Collector natively accepts OTLP/HTTP on `/v1/logs` and `/v1/traces` (protobuf or JSON) and propagates W3C `traceparent`/`tracestate`.
 - **Offline-Ready Web Console**: Embedded React 18 + TypeScript + Vite UI with zero external CDN dependencies — log search, Live Tail (SSE), trace waterfall with cross-service edges, log context drawer, service overview, storage usage (database, S3/local disk and Redis memory; database and object storage split per application and service), and admin console.
 - **Agent-Ready MCP Endpoint (optional)**: a read-only, stateless MCP Streamable HTTP endpoint at `POST /mcp` exposes the same queries as the Web console (logs, context, traces, services, stats) to AI agents, with per-token service scoping, auditing and rate limits ([AI Agent MCP Quickstart](#ai-agent-mcp-quickstart) · [docs/mcp.en.md](docs/mcp.en.md)).
@@ -151,9 +151,9 @@ Onboarding any service takes three steps:
   ```
 - **Node.js** (pino + Fastify + outbound `fetch`; see [sdk/node/README.md](sdk/node/README.md)):
   ```ts
-  import * as golog from 'golog-sdk';
-  import { createPinoStream } from 'golog-sdk/pino';
-  import { gologFastify } from 'golog-sdk/fastify';
+  import * as golog from '@wyeye/golog-sdk';     // tarball / npmjs installs: 'golog-sdk'
+  import { createPinoStream } from '@wyeye/golog-sdk/pino';
+  import { gologFastify } from '@wyeye/golog-sdk/fastify';
   golog.init();                                  // reads GOLOG_*
   // pino({}, pino.multistream([{ stream: process.stdout }, { stream: createPinoStream() }]))
   await app.register(gologFastify);              // SERVER span per request
@@ -186,12 +186,25 @@ All SDKs share protocol **v1** ([docs/protocol.md](docs/protocol.md)) and are ve
 | **Node.js** | Node 20+, pino, Fastify, Express/Connect (`node:http`), `fetch` | Zero runtime deps; `AsyncLocalStorage` context; ESM + CJS + types | [sdk/node/README.md](sdk/node/README.md) |
 | **OTLP** | Any OpenTelemetry SDK / Java Agent | Zero-code ingestion via `POST /v1/logs` and `POST /v1/traces` | [docs/protocol.md](docs/protocol.md) |
 
-**Quick Install (`v0.1.0` published on public registries)** (see [docs/release.md](docs/release.md) for release automation):
+**Quick Install (`v0.1.0`; the Node.js SDK ships on GitHub Packages, the other registries are public)** (see [docs/release.md](docs/release.md) for release automation):
 
 - **Go**: `go get github.com/wyeye/goLogs/sdk/go@v0.1.0` (Gin middleware: `go get github.com/wyeye/goLogs/sdk/go/middleware/gin@v0.1.0`)
 - **Java (Maven Central)**: `io.github.wyeye:golog-spring-boot3-starter:0.1.0` / `golog-spring-boot2-starter:0.1.0` / `golog-all:0.1.0`
 - **Python (PyPI)**: `pip install golog-sdk` (optional extras: `[flask]`, `[django]`, `[fastapi]`, `[requests]`, `[httpx]`, `[aiohttp]`)
-- **Node.js (npm)**: `npm install golog-sdk` (core has zero runtime dependencies; adapters via `golog-sdk/pino`, `/fastify`, `/http`, `/fetch`)
+- **Node.js (GitHub Packages)**: point `@wyeye` at GitHub Packages and install `@wyeye/golog-sdk@0.1.0`:
+
+  ```bash
+  echo "@wyeye:registry=https://npm.pkg.github.com" >> .npmrc
+  npm install @wyeye/golog-sdk
+  ```
+
+  GitHub Packages requires a GitHub token with the `read:packages` scope even when the package is public — keep `.npmrc` out of git:
+
+  ```bash
+  echo "//npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}" >> .npmrc
+  ```
+
+  Zero-auth alternative: install the tarball attached to the `sdk/node/v0.1.0` release with `npm install https://github.com/wyeye/goLogs/releases/download/sdk/node/v0.1.0/golog-sdk-0.1.0.tgz` (that tarball keeps the unscoped `golog-sdk` name, so its import specifier stays `golog-sdk`). Publishing to public npmjs will follow; the core has zero runtime dependencies and the adapters live on `@wyeye/golog-sdk/pino`, `/fastify`, `/http`, `/fetch`.
 - **Container Image (GHCR, `linux/amd64` + `linux/arm64`)**: `docker pull ghcr.io/wyeye/gologs:0.1.0`
 
 See [docs/sdk-quickstart.md](docs/sdk-quickstart.md) for the one-page onboarding checklist & compatibility matrix, and [docs/sdk-design.md](docs/sdk-design.md) for full SDK internals.
@@ -282,7 +295,7 @@ Full deployment, configuration reference, Prometheus metrics, security hardening
 | [`sdk/go/`](sdk/go/) | Go SDK (`golog`, `middleware/nethttp`, `middleware/gin`) |
 | [`sdk/java/`](sdk/java/) | Java multi-module Maven SDK (`core`, `logback`, `log4j2`, `log4j1`, `servlet-javax/jakarta`, `spring-boot2/3-starter`, `golog-all`) |
 | [`sdk/python/`](sdk/python/) | Python SDK (`golog-sdk`) with optional framework extras |
-| [`sdk/node/`](sdk/node/) | Node.js SDK (`golog-sdk` on npm) with pino / Fastify / Express / fetch adapters |
+| [`sdk/node/`](sdk/node/) | Node.js SDK (`@wyeye/golog-sdk` on GitHub Packages) with pino / Fastify / Express / fetch adapters |
 | [`web/`](web/) | React 18 + TypeScript + Vite console + standalone mock API (`npm run mock`) |
 | [`examples/`](examples/) | Cross-language microservice demo (`java-legacy`, `java-gateway`, `go-inventory`, `py-pricing`) |
 | [`deploy/`](deploy/) | Multi-stage `Dockerfile`, `docker-compose.yml`, `docker-compose.full.yml`, `golog.example.yaml` |
