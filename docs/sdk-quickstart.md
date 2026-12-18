@@ -36,7 +36,7 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/
 | Go | `go get github.com/wyeye/goLogs/sdk/go@v0.1.0`（Gin 适配：`github.com/wyeye/goLogs/sdk/go/middleware/gin@v0.1.0`） | `go get github.com/wyeye/goLogs/sdk/go@<commit>` 或本地 `replace` |
 | Java | Maven Central：`io.github.wyeye:*:0.1.0`（单 jar 下载见 GitHub Releases） | 在 `sdk/java` 执行 `mvn -B install`（JDK 17）装入本地仓库 |
 | Python | PyPI：`pip install golog-sdk`（可选 extras：`[flask]`/`[django]`/`[fastapi]`/`[requests]`/`[httpx]`/`[aiohttp]`） | `pip install ./sdk/python` |
-| Node.js | npm：`npm install golog-sdk`（发布后；核心零依赖，pino/Fastify/Express/fetch 适配用子路径导入） | `cd sdk/node && npm ci && npm run build && npm pack`，再 `npm install <生成的 .tgz>` |
+| Node.js | GitHub Packages：`npm i @wyeye/golog-sdk`（`.npmrc` 需 `@wyeye:registry=https://npm.pkg.github.com` 与带 `read:packages` 权限的 `//npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}`，公开包同样需要 Token；核心零依赖，pino/Fastify/Express/fetch 适配用子路径导入。免登录可选 `sdk/node/v0.1.0` Release 的 tarball） | `cd sdk/node && npm ci && npm run build && npm pack`，再 `npm install <生成的 .tgz>` |
 
 ### Go（Go ≥ 1.23）
 
@@ -269,7 +269,7 @@ MIDDLEWARE = ["golog.contrib.django.GologMiddleware", ...]
 ### Node.js（20+）
 
 ```ts
-import * as golog from 'golog-sdk';
+import * as golog from '@wyeye/golog-sdk';       // 装 v0.1.0 tarball 时为 'golog-sdk'
 
 golog.init();                                   // 读 GOLOG_*
 golog.defaultClient()!.warn('hello goLogs');    // WARN+ 秒级可查，用于验证接通
@@ -279,9 +279,9 @@ golog.defaultClient()!.warn('hello goLogs');    // WARN+ 秒级可查，用于�
 
 ```ts
 import pino from 'pino';
-import { createPinoStream, pinoMixin } from 'golog-sdk/pino';
-import { gologFastify } from 'golog-sdk/fastify';       // Express/Connect：golog-sdk/http 的 gologMiddleware()
-import { instrumentFetch } from 'golog-sdk/fetch';
+import { createPinoStream, pinoMixin } from '@wyeye/golog-sdk/pino';
+import { gologFastify } from '@wyeye/golog-sdk/fastify';       // Express/Connect：@wyeye/golog-sdk/http 的 gologMiddleware()
+import { instrumentFetch } from '@wyeye/golog-sdk/fetch';
 
 instrumentFetch();                                       // 出站 fetch → CLIENT span + traceparent
 const app = Fastify({

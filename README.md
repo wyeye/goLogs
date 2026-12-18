@@ -191,20 +191,16 @@ All SDKs share protocol **v1** ([docs/protocol.md](docs/protocol.md)) and are ve
 - **Go**: `go get github.com/wyeye/goLogs/sdk/go@v0.1.0` (Gin middleware: `go get github.com/wyeye/goLogs/sdk/go/middleware/gin@v0.1.0`)
 - **Java (Maven Central)**: `io.github.wyeye:golog-spring-boot3-starter:0.1.0` / `golog-spring-boot2-starter:0.1.0` / `golog-all:0.1.0`
 - **Python (PyPI)**: `pip install golog-sdk` (optional extras: `[flask]`, `[django]`, `[fastapi]`, `[requests]`, `[httpx]`, `[aiohttp]`)
-- **Node.js (GitHub Packages)**: point `@wyeye` at GitHub Packages and install `@wyeye/golog-sdk@0.1.0`:
+- **Node.js (GitHub Packages)**: add `@wyeye`'s registry and auth token to your project `.npmrc` (keep that file out of git), then `npm i @wyeye/golog-sdk`:
 
-  ```bash
-  echo "@wyeye:registry=https://npm.pkg.github.com" >> .npmrc
-  npm install @wyeye/golog-sdk
+  ```ini
+  @wyeye:registry=https://npm.pkg.github.com
+  //npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}
   ```
 
-  GitHub Packages requires a GitHub token with the `read:packages` scope even when the package is public — keep `.npmrc` out of git:
+  Even when the package is public, GitHub Packages requires a token carrying the `read:packages` scope; `GITHUB_TOKEN` above is any such token. The package page is [github.com/wyeye/goLogs/pkgs/npm/golog-sdk](https://github.com/wyeye/goLogs/pkgs/npm/golog-sdk).
 
-  ```bash
-  echo "//npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}" >> .npmrc
-  ```
-
-  Zero-auth alternative: install the tarball attached to the `sdk/node/v0.1.0` release with `npm install https://github.com/wyeye/goLogs/releases/download/sdk/node/v0.1.0/golog-sdk-0.1.0.tgz` (that tarball keeps the unscoped `golog-sdk` name, so its import specifier stays `golog-sdk`). Publishing to public npmjs will follow; the core has zero runtime dependencies and the adapters live on `@wyeye/golog-sdk/pino`, `/fastify`, `/http`, `/fetch`.
+  Zero-auth alternative: install the tarball published with the `sdk/node/v0.1.0` release — `npm i https://github.com/wyeye/goLogs/releases/download/sdk/node/v0.1.0/golog-sdk-0.1.0.tgz` (that tarball keeps the unscoped `golog-sdk` name, so it imports as `golog-sdk`). Publishing to public npmjs (`npm i golog-sdk`) will follow; the core has zero runtime dependencies and the adapters live on `@wyeye/golog-sdk/pino`, `/fastify`, `/http`, `/fetch`.
 - **Container Image (GHCR, `linux/amd64` + `linux/arm64`)**: `docker pull ghcr.io/wyeye/gologs:0.1.0`
 
 See [docs/sdk-quickstart.md](docs/sdk-quickstart.md) for the one-page onboarding checklist & compatibility matrix, and [docs/sdk-design.md](docs/sdk-design.md) for full SDK internals.

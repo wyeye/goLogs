@@ -191,20 +191,16 @@ make e2e
 - **Go**：`go get github.com/wyeye/goLogs/sdk/go@v0.1.0`（Gin 适配：`go get github.com/wyeye/goLogs/sdk/go/middleware/gin@v0.1.0`）
 - **Java（Maven Central）**：`io.github.wyeye:golog-spring-boot3-starter:0.1.0` / `golog-spring-boot2-starter:0.1.0` / `golog-all:0.1.0`
 - **Python（PyPI）**：`pip install golog-sdk`（可选扩展：`[flask]`、`[django]`、`[fastapi]`、`[requests]`、`[httpx]`、`[aiohttp]`）
-- **Node.js（GitHub Packages）**：先把 `@wyeye` 指向 GitHub Packages，再安装 `@wyeye/golog-sdk@0.1.0`：
+- **Node.js（GitHub Packages）**：在项目 `.npmrc` 里加上 `@wyeye` 的仓库地址与 Token（该文件不要提交到 git），再执行 `npm i @wyeye/golog-sdk`：
 
-  ```bash
-  echo "@wyeye:registry=https://npm.pkg.github.com" >> .npmrc
-  npm install @wyeye/golog-sdk
+  ```ini
+  @wyeye:registry=https://npm.pkg.github.com
+  //npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}
   ```
 
-  即使包已设为公开，GitHub Packages 仍要求一个带 `read:packages` 权限的 GitHub Token，`.npmrc` 请不要提交到 git：
+  即使包已设为公开，GitHub Packages 仍要求带 `read:packages` 权限的 Token；上面的 `GITHUB_TOKEN` 就是任一个满足该权限的 Token。
 
-  ```bash
-  echo "//npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}" >> .npmrc
-  ```
-
-  免登录替代方案：直接安装 `sdk/node/v0.1.0` Release 上的 tarball：`npm install https://github.com/wyeye/goLogs/releases/download/sdk/node/v0.1.0/golog-sdk-0.1.0.tgz`（该 tarball 仍使用不带 scope 的包名 `golog-sdk`，导入路径相应为 `golog-sdk`）。后续会继续发布到公网 npmjs；核心零运行时依赖，适配器位于 `@wyeye/golog-sdk/pino`、`/fastify`、`/http`、`/fetch`。
+  免登录替代方案：直接安装 `sdk/node/v0.1.0` Release 上附带的 tarball：`npm i https://github.com/wyeye/goLogs/releases/download/sdk/node/v0.1.0/golog-sdk-0.1.0.tgz`（该 tarball 仍使用不带 scope 的包名 `golog-sdk`，导入路径相应为 `golog-sdk`）。后续会继续发布到公网 npmjs（届时为 `npm i golog-sdk`）；核心零运行时依赖，适配器位于 `@wyeye/golog-sdk/pino`、`/fastify`、`/http`、`/fetch`。
 - **容器镜像（GHCR，`linux/amd64` + `linux/arm64`）**：`docker pull ghcr.io/wyeye/gologs:0.1.0`
 
 完整接入一页纸与版本兼容矩阵见 [docs/sdk-quickstart.md](docs/sdk-quickstart.md)，SDK 详细设计见 [docs/sdk-design.md](docs/sdk-design.md)。

@@ -1,4 +1,4 @@
-# golog-sdk — goLogs Node.js SDK
+# @wyeye/golog-sdk — goLogs Node.js SDK
 
 Official Node.js client for the goLogs Collector (protocol **v1**). It ships a
 bounded, batching, retrying reporting pipeline, an `AsyncLocalStorage` based
@@ -17,17 +17,38 @@ of all SDKs: [docs/sdk-design.md](../../docs/sdk-design.md), wire format:
 
 ## Install
 
+```ini
+@wyeye:registry=https://npm.pkg.github.com
+//npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}
+```
+
+Write that into the project `.npmrc` (don't commit it), then:
+
 ```bash
-npm install golog-sdk                 # once published to npm
+npm i @wyeye/golog-sdk            # current channel: GitHub Packages, v0.1.0
+```
+
+GitHub Packages requires a token with the `read:packages` scope even for public
+packages, so anonymous installs are not possible. The import specifier must match
+the installed package name: `@wyeye/golog-sdk` here.
+
+Zero-auth alternatives:
+
+```bash
+# tarball attached to the sdk/node/v0.1.0 release (unscoped name: imports stay 'golog-sdk')
+npm i https://github.com/wyeye/goLogs/releases/download/sdk/node/v0.1.0/golog-sdk-0.1.0.tgz
 # from a source checkout
 cd sdk/node && npm ci && npm run build && npm pack      # -> golog-sdk-0.1.0.tgz
 npm install /path/to/golog-sdk-0.1.0.tgz
 ```
 
+Publishing to public npmjs is planned; the core has zero runtime dependencies,
+adapters are imported from `@wyeye/golog-sdk/pino`, `/fastify`, `/http`, `/fetch`.
+
 ## Quick start
 
 ```ts
-import * as golog from 'golog-sdk';
+import * as golog from '@wyeye/golog-sdk';
 
 golog.init({
   endpoint: 'https://logs.example.com',   // Collector base URL, without /api/v1
@@ -65,7 +86,7 @@ objects/arrays become compact JSON strings; keys matching `maskKeys` are masked.
 
 ```ts
 import pino from 'pino';
-import { createPinoStream, pinoMixin } from 'golog-sdk/pino';
+import { createPinoStream, pinoMixin } from '@wyeye/golog-sdk/pino';
 
 const logger = pino(
   { mixin: pinoMixin },   // optional: trace_id / span_id in your stdout lines too
@@ -83,8 +104,8 @@ tracing context active when the log call happens.
 ```ts
 import Fastify from 'fastify';
 import pino from 'pino';
-import { gologFastify } from 'golog-sdk/fastify';
-import { createPinoStream } from 'golog-sdk/pino';
+import { gologFastify } from '@wyeye/golog-sdk/fastify';
+import { createPinoStream } from '@wyeye/golog-sdk/pino';
 
 const app = Fastify({
   logger: { stream: pino.multistream([{ stream: process.stdout }, { stream: createPinoStream() }]) },
@@ -100,7 +121,7 @@ mark the span ERROR. `http.target` is the path only: query strings are never sto
 ## Express / Connect / `node:http`
 
 ```ts
-import { gologMiddleware } from 'golog-sdk/http';
+import { gologMiddleware } from '@wyeye/golog-sdk/http';
 
 app.use(gologMiddleware({ ignorePaths: ['/health', /^\/static\//] }));
 
@@ -112,7 +133,7 @@ http.createServer((req, res) => mw(req, res, () => handler(req, res)));
 ## fetch (outbound)
 
 ```ts
-import { instrumentFetch, wrapFetch } from 'golog-sdk/fetch';
+import { instrumentFetch, wrapFetch } from '@wyeye/golog-sdk/fetch';
 
 instrumentFetch({ peerService: 'inventory' });    // patch globalThis.fetch (returns a restore function)
 const tracedFetch = wrapFetch(fetch);             // or wrap explicitly
