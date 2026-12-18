@@ -3,11 +3,11 @@
  *
  * A dependency-free client for the goLogs Collector (protocol v1): a bounded,
  * batching, retrying reporting pipeline, an `AsyncLocalStorage` based tracing
- * API and optional adapters (`golog-sdk/pino`, `golog-sdk/fastify`,
- * `golog-sdk/http`, `golog-sdk/fetch`).
+ * API and optional adapters (`@wyeye/golog-sdk/pino`, `@wyeye/golog-sdk/fastify`,
+ * `@wyeye/golog-sdk/http`, `@wyeye/golog-sdk/fetch`).
  *
  * ```ts
- * import * as golog from 'golog-sdk';
+ * import * as golog from '@wyeye/golog-sdk';
  * golog.init({ endpoint: 'https://logs.example.com', apiKey: 'gl_prod_xxx', service: 'order-svc' });
  * await golog.withSpan('create_order', async () => {
  *   golog.defaultClient()!.error('create order failed', { orderId: 1 });

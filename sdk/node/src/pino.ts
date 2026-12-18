@@ -3,7 +3,7 @@
  *
  * ```ts
  * import pino from 'pino';
- * import { createPinoStream, pinoMixin } from 'golog-sdk/pino';
+ * import { createPinoStream, pinoMixin } from '@wyeye/golog-sdk/pino';
  *
  * const logger = pino(
  *   { mixin: pinoMixin },

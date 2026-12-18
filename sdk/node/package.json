@@ -1,6 +1,9 @@
 {
-  "name": "golog-sdk",
+  "name": "@wyeye/golog-sdk",
   "version": "0.1.0",
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
   "description": "goLogs Node.js SDK: log/trace reporting to the goLogs Collector (protocol v1)",
   "keywords": [
     "logging",

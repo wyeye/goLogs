@@ -2,7 +2,7 @@
  * HTTP transport for protocol v1 ingestion requests (docs/protocol.md §1, §4).
  *
  * Built on `node:http`/`node:https` + `node:zlib` (no dependencies). It
- * deliberately does NOT use the global `fetch`: the `golog-sdk/fetch`
+ * deliberately does NOT use the global `fetch`: the `@wyeye/golog-sdk/fetch`
  * instrumentation patches it, and the SDK must never trace its own traffic.
  */
 

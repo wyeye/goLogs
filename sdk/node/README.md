@@ -38,8 +38,8 @@ Zero-auth alternatives:
 # tarball attached to the sdk/node/v0.1.0 release (unscoped name: imports stay 'golog-sdk')
 npm i https://github.com/wyeye/goLogs/releases/download/sdk/node/v0.1.0/golog-sdk-0.1.0.tgz
 # from a source checkout
-cd sdk/node && npm ci && npm run build && npm pack      # -> golog-sdk-0.1.0.tgz
-npm install /path/to/golog-sdk-0.1.0.tgz
+cd sdk/node && npm ci && npm run build && npm pack      # -> wyeye-golog-sdk-0.1.0.tgz
+npm install /path/to/wyeye-golog-sdk-0.1.0.tgz
 ```
 
 Publishing to public npmjs is planned; the core has zero runtime dependencies,

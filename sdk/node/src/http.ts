@@ -4,7 +4,7 @@
  * context for the handlers, and an `X-Trace-Id` response header.
  *
  * ```ts
- * import { gologMiddleware } from 'golog-sdk/http';
+ * import { gologMiddleware } from '@wyeye/golog-sdk/http';
  * app.use(gologMiddleware({ ignorePaths: ['/health'] }));
  *
  * // bare node:http

@@ -4,7 +4,7 @@
  * `X-Trace-Id` response header.
  *
  * ```ts
- * import { gologFastify } from 'golog-sdk/fastify';
+ * import { gologFastify } from '@wyeye/golog-sdk/fastify';
  * await app.register(gologFastify, { ignorePaths: ['/health'] });
  * ```
  */

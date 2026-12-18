@@ -7,7 +7,7 @@ English | [简体中文](README.zh-CN.md)
 [![Go Reference](https://pkg.go.dev/badge/github.com/wyeye/goLogs/sdk/go.svg)](https://pkg.go.dev/github.com/wyeye/goLogs/sdk/go)
 [![Maven Central](https://img.shields.io/maven-central/v/io.github.wyeye/golog-core?label=Maven%20Central)](https://central.sonatype.com/namespace/io.github.wyeye)
 [![PyPI](https://img.shields.io/pypi/v/golog-sdk?label=PyPI)](https://pypi.org/project/golog-sdk/)
-[![GitHub Packages](https://img.shields.io/badge/GitHub_Packages-@wyeye%2Fgolog--sdk_0.1.0-2496ED?logo=npm&logoColor=white)](https://github.com/wyeye/goLogs/pkgs/npm/golog-sdk)
+[![GitHub Packages](https://img.shields.io/badge/GitHub_Packages-@wyeye%2Fgolog--sdk_0.1.0-2496ED?logo=npm&logoColor=white)](https://github.com/wyeye/goLogs/packages)
 [![Container](https://img.shields.io/badge/GHCR-amd64%20%7C%20arm64-2496ED?logo=docker&logoColor=white)](https://github.com/users/wyeye/packages/container/package/gologs)
 
 **goLogs** is a self-hosted logging and distributed tracing platform for multi-language services (**Go**, **Java**, **Python**, and **Node.js**). It is engineered to handle ~100 GB/day of raw logs using only **MySQL 8.0 + Redis 7 + S3-compatible object storage** (or local disk for single-node installs) — no Kafka, Elasticsearch, or ClickHouse required.
@@ -198,7 +198,7 @@ All SDKs share protocol **v1** ([docs/protocol.md](docs/protocol.md)) and are ve
   //npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}
   ```
 
-  Even when the package is public, GitHub Packages requires a token carrying the `read:packages` scope; `GITHUB_TOKEN` above is any such token. The package page is [github.com/wyeye/goLogs/pkgs/npm/golog-sdk](https://github.com/wyeye/goLogs/pkgs/npm/golog-sdk).
+  Even when the package is public, GitHub Packages requires a token carrying the `read:packages` scope; `GITHUB_TOKEN` above is any such token. The package page is [github.com/wyeye/goLogs/packages](https://github.com/wyeye/goLogs/packages).
 
   Zero-auth alternative: install the tarball published with the `sdk/node/v0.1.0` release — `npm i https://github.com/wyeye/goLogs/releases/download/sdk/node/v0.1.0/golog-sdk-0.1.0.tgz` (that tarball keeps the unscoped `golog-sdk` name, so it imports as `golog-sdk`). Publishing to public npmjs (`npm i golog-sdk`) will follow; the core has zero runtime dependencies and the adapters live on `@wyeye/golog-sdk/pino`, `/fastify`, `/http`, `/fetch`.
 - **Container Image (GHCR, `linux/amd64` + `linux/arm64`)**: `docker pull ghcr.io/wyeye/gologs:0.1.0`

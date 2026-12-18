@@ -7,7 +7,7 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/wyeye/goLogs/sdk/go.svg)](https://pkg.go.dev/github.com/wyeye/goLogs/sdk/go)
 [![Maven Central](https://img.shields.io/maven-central/v/io.github.wyeye/golog-core?label=Maven%20Central)](https://central.sonatype.com/namespace/io.github.wyeye)
 [![PyPI](https://img.shields.io/pypi/v/golog-sdk?label=PyPI)](https://pypi.org/project/golog-sdk/)
-[![GitHub Packages](https://img.shields.io/badge/GitHub_Packages-@wyeye%2Fgolog--sdk_0.1.0-2496ED?logo=npm&logoColor=white)](https://github.com/wyeye/goLogs/pkgs/npm/golog-sdk)
+[![GitHub Packages](https://img.shields.io/badge/GitHub_Packages-@wyeye%2Fgolog--sdk_0.1.0-2496ED?logo=npm&logoColor=white)](https://github.com/wyeye/goLogs/packages)
 [![Container](https://img.shields.io/badge/GHCR-amd64%20%7C%20arm64-2496ED?logo=docker&logoColor=white)](https://github.com/users/wyeye/packages/container/package/gologs)
 
 **goLogs** 是一个面向多语言业务系统（**Go / Java / Python / Node.js**）的自托管日志与分布式追踪平台，涵盖 SDK 写入、Web UI 检索定位与跨服务追踪链。面向每日 **100 GB 原始日志**规模设计，**仅依赖 MySQL / GoldenDB + Redis + S3 兼容对象存储**（单机部署可用本地目录替代 S3），无需引入 Kafka、Elasticsearch 或 ClickHouse。

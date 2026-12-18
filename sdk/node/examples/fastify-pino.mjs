@@ -7,10 +7,10 @@
 import Fastify from 'fastify';
 import pino from 'pino';
 
-import * as golog from 'golog-sdk';
-import { gologFastify } from 'golog-sdk/fastify';
-import { instrumentFetch } from 'golog-sdk/fetch';
-import { createPinoStream, pinoMixin } from 'golog-sdk/pino';
+import * as golog from '@wyeye/golog-sdk';
+import { gologFastify } from '@wyeye/golog-sdk/fastify';
+import { instrumentFetch } from '@wyeye/golog-sdk/fetch';
+import { createPinoStream, pinoMixin } from '@wyeye/golog-sdk/pino';
 
 const client = golog.init(); // endpoint / api key / service come from GOLOG_* (or pass them here)
 instrumentFetch(); // outbound fetch() calls become CLIENT spans with traceparent

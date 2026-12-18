@@ -3,7 +3,7 @@
  * injected into the outbound headers.
  *
  * ```ts
- * import { wrapFetch, instrumentFetch } from 'golog-sdk/fetch';
+ * import { wrapFetch, instrumentFetch } from '@wyeye/golog-sdk/fetch';
  * const tracedFetch = wrapFetch();      // explicit
  * const restore = instrumentFetch();    // or patch globalThis.fetch
  * ```

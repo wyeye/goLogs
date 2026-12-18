@@ -1,4 +1,4 @@
-name: Release Node SDK (npm)
+name: Release Node SDK (GitHub Packages)
 
 on:
   push:
@@ -7,8 +7,12 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  id-token: write # npm provenance
+  contents: read
+  packages: write
+
+env:
+  # GitHub Packages is the primary channel; it needs no NPM_TOKEN.
+  NPM_REGISTRY: https://npm.pkg.github.com
 
 jobs:
   build:
@@ -22,7 +26,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-          registry-url: "https://registry.npmjs.org"
           cache: npm
           cache-dependency-path: sdk/node/package-lock.json
 
@@ -45,13 +48,37 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: node-dist
-          path: sdk/node/golog-sdk-*.tgz
+          path: sdk/node/wyeye-golog-sdk-*.tgz
 
-  publish-npm:
-    name: Publish to npm
+  publish-github-packages:
+    name: Publish to GitHub Packages
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          registry-url: "https://npm.pkg.github.com"
+      - uses: actions/download-artifact@v4
+        with:
+          name: node-dist
+          path: dist
+      - name: Publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # setup-node writes the auth line for npm.pkg.github.com; add the scope mapping.
+          printf '@wyeye:registry=https://npm.pkg.github.com\n' >> "${NPM_CONFIG_USERCONFIG:-$HOME/.npmrc}"
+          npm publish dist/wyeye-golog-sdk-*.tgz --registry "${NPM_REGISTRY}"
+
+  publish-npmjs:
+    name: Publish to npmjs (optional, needs NPM_TOKEN)
     needs: build
     runs-on: ubuntu-latest
     environment: npm
+    permissions:
+      contents: read
+      id-token: write # npm provenance
     steps:
       - uses: actions/setup-node@v4
         with:
@@ -66,16 +93,18 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           if [ -z "$NODE_AUTH_TOKEN" ]; then
-            echo "::notice::NPM_TOKEN is not configured; skipping the npm publish. The tarball is attached to the GitHub release, so consumers can still install it with 'npm install <release url>'."
+            echo "::notice::NPM_TOKEN is not configured; skipping the npmjs publish. GitHub Packages is the primary channel and the tarball is attached to the GitHub release."
             exit 0
           fi
-          npm publish dist/golog-sdk-*.tgz --access public --provenance
+          npm publish dist/wyeye-golog-sdk-*.tgz --access public --provenance --registry=https://registry.npmjs.org
 
   github-release:
     name: Create GitHub Release
-    needs: publish-npm
+    needs: publish-github-packages
     if: always() && needs.build.result == 'success' && github.event_name == 'push'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
