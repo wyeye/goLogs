@@ -88,6 +88,9 @@ type groupCommit struct {
 
 	mu     sync.Mutex
 	groups map[groupCommitKey]*groupCommitGroup
+	// onQueued is an optional test hook invoked after a request was accepted
+	// into a group (nil in production).
+	onQueued func(*groupCommitRequest)
 }
 
 // newGroupCommit returns a coalescer for buf. window must be > 0 (validation
@@ -113,11 +116,26 @@ func newGroupCommit(window time.Duration, maxBytes int, buf buffer.Buffer, clock
 // append writes e through the coalescer and waits for the merged entry's Append
 // result. A cancelled ctx stops the wait (the entry may still be written by the
 // flush, exactly like a cancelled XADD today); the other contributors are not
-// affected.
+// affected. It is kept for callers that only need the result; appendWithStatus
+// is the variant that also reports whether an abandoned request was already
+// accepted by a group and may still be written.
 func (g *groupCommit) append(ctx context.Context, partition int, e buffer.Entry) (string, error) {
+	id, _, err := g.appendWithStatus(ctx, partition, e, nil)
+	return id, err
+}
+
+// appendWithStatus writes e through the coalescer. pending reports that the
+// request was already queued in a group and may therefore still be flushed even
+// though the caller stopped waiting because ctx was cancelled. In that case the
+// caller must not roll back its batch-part dedupe marker: only when pending is
+// false and err is non-nil is the entry guaranteed not to be written.
+func (g *groupCommit) appendWithStatus(ctx context.Context, partition int, e buffer.Entry, onAbandoned func(groupCommitResult)) (id string, pending bool, err error) {
 	key := groupCommitKey{partition: partition, kind: e.Kind, service: e.Service}
 	req := &groupCommitRequest{entry: e, arrived: g.clock.Now(), result: make(chan groupCommitResult, 1)}
 	for {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", false, ctxErr
+		}
 		grp := g.groupFor(key)
 		if grp.push(req) {
 			break
@@ -126,9 +144,19 @@ func (g *groupCommit) append(ctx context.Context, partition int, e buffer.Entry)
 	}
 	select {
 	case r := <-req.result:
-		return r.id, r.err
+		return r.id, false, r.err
 	case <-ctx.Done():
-		return "", ctx.Err()
+		if onAbandoned != nil {
+			// The flush always delivers to the buffered channel, so this
+			// continuation is bounded by the group-commit Append timeout. It lets
+			// the ingest layer complete or release the dedupe marker once the
+			// abandoned entry's outcome is known.
+			go func() {
+				r := <-req.result
+				onAbandoned(r)
+			}()
+		}
+		return "", true, ctx.Err()
 	}
 }
 
@@ -176,6 +204,9 @@ func (grp *groupCommitGroup) push(r *groupCommitRequest) bool {
 	}
 	grp.pending = append(grp.pending, r)
 	grp.mu.Unlock()
+	if hook := grp.c.onQueued; hook != nil {
+		hook(r)
+	}
 	select {
 	case grp.hint <- struct{}{}:
 	default: // a signal is already pending: the flusher will see the request

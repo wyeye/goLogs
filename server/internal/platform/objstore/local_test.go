@@ -321,3 +321,65 @@ func TestLocalNotFound(t *testing.T) {
 	require.NoError(t, st.Delete(ctx, "missing.glt"))
 	require.NotContains(t, strings.ToLower(err.Error()), "panic")
 }
+
+// TestLocalPermissionsAreTight checks the 0700 directory / 0600 file modes on
+// the store layout and on nested object directories.
+func TestLocalPermissionsAreTight(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "store")
+	st, err := NewLocal(root)
+	require.NoError(t, err)
+	ctx := t.Context()
+	const key = "logs/svc/dt=20250101/ab.glseg"
+	require.NoError(t, st.Put(ctx, key, bytes.NewReader([]byte("payload")), 7, map[string]string{"m": "1"}))
+
+	checkDir := func(path string) {
+		t.Helper()
+		fi, err := os.Stat(path)
+		require.NoError(t, err)
+		require.Equal(t, os.FileMode(0o700), fi.Mode().Perm(), "directory %s", path)
+	}
+	checkFile := func(path string) {
+		t.Helper()
+		fi, err := os.Stat(path)
+		require.NoError(t, err)
+		require.Equal(t, os.FileMode(0o600), fi.Mode().Perm(), "file %s", path)
+	}
+	for _, dir := range []string{
+		root,
+		filepath.Join(root, localDataDir),
+		filepath.Join(root, localMetaDir),
+		filepath.Join(root, localTmpDir),
+		filepath.Dir(st.dataPath(key)),
+		filepath.Dir(st.metaPath(key)),
+	} {
+		checkDir(dir)
+	}
+	checkFile(st.dataPath(key))
+	checkFile(st.metaPath(key))
+}
+
+// TestLocalPublishesDataBeforeMeta verifies the crash ordering: the data file is
+// renamed into place before the metadata sidecar is published, so a metadata
+// publication failure cannot leave new metadata describing old bytes.
+func TestLocalPublishesDataBeforeMeta(t *testing.T) {
+	st := newLocalStore(t)
+	ctx := t.Context()
+	const key = "ordering/object.glt"
+	require.NoError(t, st.Put(ctx, key, bytes.NewReader([]byte("old")), 3, map[string]string{"version": "old"}))
+
+	// Turn the metadata sidecar path into a non-empty directory so the atomic
+	// rename of the new sidecar must fail after the data file was published.
+	metaPath := st.metaPath(key)
+	require.NoError(t, os.Remove(metaPath))
+	require.NoError(t, os.MkdirAll(filepath.Join(metaPath, "blocker"), 0o700))
+
+	err := st.Put(ctx, key, bytes.NewReader([]byte("new-data")), 8, map[string]string{"version": "new"})
+	require.Error(t, err)
+
+	data, rerr := os.ReadFile(st.dataPath(key))
+	require.NoError(t, rerr)
+	require.Equal(t, "new-data", string(data), "the data file must have been published before metadata")
+	// The failed metadata rename left no new sidecar file behind.
+	_, statErr := os.Stat(filepath.Join(metaPath, "blocker"))
+	require.NoError(t, statErr)
+}

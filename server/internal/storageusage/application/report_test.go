@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -316,4 +317,132 @@ func TestReportWarningsIsAlwaysAnArray(t *testing.T) {
 	var decoded map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(body, &decoded))
 	require.Equal(t, "[]", string(decoded["warnings"]))
+}
+
+// gateDB blocks TableSizes until release is closed, signaling entered.
+type gateDB struct {
+	*fakeDB
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (g *gateDB) TableSizes(ctx context.Context) ([]TableStat, error) {
+	if g.release != nil {
+		if g.entered != nil {
+			g.once.Do(func() { close(g.entered) })
+		}
+		select {
+		case <-g.release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return g.fakeDB.TableSizes(ctx)
+}
+
+// TestReportCacheHitIsNotBlockedByRefresh: while a slow refresh is computing,
+// a report served from cache must return immediately instead of waiting for the
+// computation (the old implementation held s.mu for the whole 30s compute).
+func TestReportCacheHitIsNotBlockedByRefresh(t *testing.T) {
+	cfg, base := newFixture()
+	clock := cfg.Clock.(*fakeClock)
+	gate := &gateDB{fakeDB: base, entered: make(chan struct{})}
+	cfg.Database = gate
+	svc, err := New(cfg)
+	require.NoError(t, err)
+	ctx := context.Background()
+
+	cached, err := svc.Report(ctx, false)
+	require.NoError(t, err)
+	clock.now = clock.now.Add(DefaultMinRefresh + time.Second)
+	gate.release = make(chan struct{})
+
+	refreshDone := make(chan struct {
+		rep Report
+		err error
+	}, 1)
+	go func() {
+		rep, err := svc.Report(ctx, true)
+		refreshDone <- struct {
+			rep Report
+			err error
+		}{rep, err}
+	}()
+	select {
+	case <-gate.entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("refresh did not enter TableSizes")
+	}
+
+	hitDone := make(chan Report, 1)
+	go func() {
+		rep, herr := svc.Report(ctx, false)
+		require.NoError(t, herr)
+		hitDone <- rep
+	}()
+	select {
+	case hit := <-hitDone:
+		require.Equal(t, cached.GeneratedUS, hit.GeneratedUS, "a cache hit returns the cached report")
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("cache hit blocked behind the in-flight refresh")
+	}
+
+	close(gate.release)
+	select {
+	case res := <-refreshDone:
+		require.NoError(t, res.err)
+		require.NotEqual(t, cached.GeneratedUS, res.rep.GeneratedUS)
+	case <-time.After(3 * time.Second):
+		t.Fatal("refresh did not finish")
+	}
+	clock.now = clock.now.Add(DefaultCacheTTL + time.Second)
+}
+
+// TestReportCoalescesConcurrentRefreshes: concurrent forced refreshes share one
+// database computation via singleflight.
+func TestReportCoalescesConcurrentRefreshes(t *testing.T) {
+	cfg, base := newFixture()
+	clock := cfg.Clock.(*fakeClock)
+	gate := &gateDB{fakeDB: base, entered: make(chan struct{})}
+	cfg.Database = gate
+	svc, err := New(cfg)
+	require.NoError(t, err)
+	ctx := context.Background()
+	_, err = svc.Report(ctx, false)
+	require.NoError(t, err)
+	clock.now = clock.now.Add(DefaultMinRefresh + time.Second)
+	gate.release = make(chan struct{})
+
+	const callers = 8
+	type outcome struct {
+		rep Report
+		err error
+	}
+	results := make(chan outcome, callers)
+	for i := 0; i < callers; i++ {
+		go func() {
+			rep, rerr := svc.Report(ctx, true)
+			results <- outcome{rep, rerr}
+		}()
+	}
+	select {
+	case <-gate.entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("refresh did not start")
+	}
+	// While the single computation is blocked no additional TableSizes call may
+	// start; all callers wait on the same flight.
+	require.Equal(t, 1, base.calls, "only the initial report completed so far")
+	close(gate.release)
+	for i := 0; i < callers; i++ {
+		select {
+		case res := <-results:
+			require.NoError(t, res.err)
+			require.True(t, res.rep.Database.Available)
+		case <-time.After(3 * time.Second):
+			t.Fatal("a coalesced refresh caller did not finish")
+		}
+	}
+	require.Equal(t, 2, base.calls, "all concurrent refreshes share one computation")
 }

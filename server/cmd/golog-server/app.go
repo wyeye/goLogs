@@ -31,6 +31,13 @@ import (
 // ttl/3 by lease.AllocateNodeID (docs/architecture.md §2.2).
 const nodeLeaseTTL = 30 * time.Second
 
+// defaultBackgroundShutdownTimeout is the independent budget Shutdown gives the
+// supervised background roles after HTTP has drained. It must be larger than
+// the internal shutdown flush budget of every role (the chunker may spend up to
+// 30s flushing its open segments, the indexer up to 10s inserting its batch), so
+// the HTTP shutdown deadline can never cut their final flush short.
+const defaultBackgroundShutdownTimeout = 2 * time.Minute
+
 // Options are the runtime switches of Start that are not part of the config
 // file. They mirror the command line flags.
 type Options struct {
@@ -83,8 +90,10 @@ type App struct {
 	streamCancel context.CancelFunc
 	// streamGrace overrides streamGraceDefault (tests use a short value).
 	streamGrace time.Duration
-	d           deps
-	sup         *supervisor
+	// bgShutdownTimeout overrides defaultBackgroundShutdownTimeout (tests).
+	bgShutdownTimeout time.Duration
+	d                 deps
+	sup               *supervisor
 	// ctx is the app context of the background loops. Like streamBase it is not
 	// cancelled by the process signal; Shutdown cancels it after the HTTP drain
 	// so an in-flight request completes and background loops stop afterwards
@@ -322,31 +331,54 @@ func (a *App) Shutdown(ctx context.Context) error {
 
 		// Stop the background loops: this is where the Chunker's shutdown flush,
 		// the HotIndexer's final batch and the usage aggregator's final flush
-		// happen.
+		// happen. They get an independent budget larger than their internal
+		// flush timeouts; the HTTP shutdown context may already be exhausted and
+		// must not cut the flush short (and resources must not be closed while a
+		// background goroutine is still using DB/Redis/S3).
 		if a.cancel != nil {
 			a.cancel()
 		}
+		backgroundStopped := true
 		if a.sup != nil {
-			if err := a.sup.Wait(ctx); err != nil {
+			budget := a.bgShutdownTimeout
+			if budget <= 0 {
+				budget = defaultBackgroundShutdownTimeout
+			}
+			waitCtx, waitCancel := context.WithTimeout(context.Background(), budget)
+			err := a.sup.Wait(waitCtx)
+			waitCancel()
+			if err != nil {
 				errs = append(errs, err)
+				backgroundStopped = false
+				a.log.Error("background tasks did not stop in time; leaving middleware resources open to avoid racing them")
 			}
 		}
 
-		// A second, explicit flush seals anything a failed upload left open.
-		if a.d.chunker != nil && ctx.Err() == nil {
-			if err := a.d.chunker.FlushAll(ctx); err != nil {
+		// A second, explicit flush seals anything a failed upload left open. Use
+		// the independent background budget as well: ctx may already be expired
+		// after the HTTP drain.
+		if backgroundStopped && a.d.chunker != nil {
+			budget := a.bgShutdownTimeout
+			if budget <= 0 {
+				budget = defaultBackgroundShutdownTimeout
+			}
+			flushCtx, flushCancel := context.WithTimeout(context.Background(), budget)
+			if err := a.d.chunker.FlushAll(flushCtx); err != nil {
 				errs = append(errs, fmt.Errorf("flush chunker: %w", err))
 			}
+			flushCancel()
 		}
 
-		if a.stopSamp != nil {
-			a.stopSamp()
+		if backgroundStopped {
+			if a.stopSamp != nil {
+				a.stopSamp()
+			}
+			if a.release != nil {
+				a.release()
+				a.release = nil
+			}
+			a.closeResources()
 		}
-		if a.release != nil {
-			a.release()
-			a.release = nil
-		}
-		a.closeResources()
 
 		a.stopErr = errors.Join(errs...)
 		if fatal := a.supErr(); fatal != nil && a.stopErr == nil {

@@ -3,8 +3,10 @@ package indexer
 import (
 	"context"
 	"errors"
+	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -211,7 +213,9 @@ func TestMissingTableRetriesWithoutAck(t *testing.T) {
 	h.logs.createTable(table)
 	waitFor(t, "insert after the table appeared", func() bool { return len(h.logs.snapshot()) == 1 })
 	waitFor(t, "entry acknowledged after the retry succeeded", func() bool { return h.pending() == 0 })
-	require.Equal(t, id, h.rec.snapshot()[len(h.rec.snapshot())-1][len("ack:"):])
+	events := h.rec.snapshot()
+	require.NotEmpty(t, events)
+	require.Equal(t, id, events[len(events)-1][len("ack:"):])
 }
 
 // logDayTable mimics the hotlog router for the fake repositories (UTC day of the
@@ -448,7 +452,7 @@ func waitForFlush(t *testing.T, h *harness, what string, cond func() bool) {
 				what, h.pending(), len(h.logs.snapshot()), h.error(), h.rec.snapshot())
 		}
 		h.clock.Advance(30 * time.Millisecond)
-		time.Sleep(2 * time.Millisecond)
+		runtime.Gosched()
 	}
 }
 
@@ -523,10 +527,11 @@ func TestMissingTableIsSkippedAfterTheDeadline(t *testing.T) {
 
 func TestMissingTableSkipCanBeDisabled(t *testing.T) {
 	t.Parallel()
+	var skips atomic.Int64
 	h := newHarness(t, func(c *Config) {
 		c.BatchRows = 1
 		c.MissingTableSkipAfter = -1
-		c.OnSkipped = func(SkippedGap) { t.Error("skipping is disabled") }
+		c.OnSkipped = func(SkippedGap) { skips.Add(1) }
 	})
 	h.logs.tableOf = logDayTable
 	rec := logRec(kernel.LevelError, "svc", "a")
@@ -535,7 +540,12 @@ func TestMissingTableSkipCanBeDisabled(t *testing.T) {
 	defer h.run()()
 	waitFor(t, "a missing-table report", func() bool { return len(h.missing.snapshot()) >= 1 })
 	h.clock.Advance(48 * time.Hour)
-	time.Sleep(100 * time.Millisecond)
+	// Wait deterministically for the post-advance retry to be reported again:
+	// that proves the worker evaluated the new clock and still kept the entry.
+	waitFor(t, "another missing-table report after the clock advance", func() bool {
+		return len(h.missing.snapshot()) >= 2
+	})
+	require.Zero(t, skips.Load(), "skipping is disabled")
 	require.EqualValues(t, 1, h.pending(), "the entry stays pending when skipping is disabled")
 }
 
@@ -623,7 +633,17 @@ func TestMissingTableSkipDeadlinesArePerTable(t *testing.T) {
 		return false
 	})
 	h.clock.Advance(2 * time.Minute) // B blocked for 2 of its 10 minutes
-	time.Sleep(50 * time.Millisecond)
+	// Wait until the worker has retried table B at the advanced clock (its
+	// missing-table report callback fires again) and still has not skipped it.
+	waitFor(t, "table B retried after 2 minutes without being skipped", func() bool {
+		count := 0
+		for _, table := range h.missing.snapshot() {
+			if table == tableB {
+				count++
+			}
+		}
+		return count >= 2
+	})
 	mu.Lock()
 	require.Len(t, gaps, 1, "table B must not inherit table A's skip state")
 	mu.Unlock()

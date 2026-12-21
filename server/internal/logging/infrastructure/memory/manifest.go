@@ -259,6 +259,45 @@ func (m *Manifest) ListExpired(_ context.Context, kind domain.SegmentKind, befor
 	}, limit), nil
 }
 
+// ListExpiredAfter implements the retention janitor's keyset pagination over
+// the (service, bucket_start_us, created_us, segment_id) order.
+func (m *Manifest) ListExpiredAfter(_ context.Context, kind domain.SegmentKind, before int64,
+	afterService string, afterBucketUS, afterCreatedUS int64, afterSegmentID string, limit int) ([]domain.ChunkManifest, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []domain.ChunkManifest
+	for _, c := range m.rows {
+		if (c.State != domain.ChunkCommitted && c.State != domain.ChunkCompacted) || c.Kind != kind || c.BucketStartUS >= before {
+			continue
+		}
+		if afterSegmentID != "" {
+			if c.Service < afterService ||
+				(c.Service == afterService && c.BucketStartUS < afterBucketUS) ||
+				(c.Service == afterService && c.BucketStartUS == afterBucketUS && c.CreatedUS < afterCreatedUS) ||
+				(c.Service == afterService && c.BucketStartUS == afterBucketUS && c.CreatedUS == afterCreatedUS && c.SegmentID <= afterSegmentID) {
+				continue
+			}
+		}
+		out = append(out, c)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Service != out[j].Service {
+			return out[i].Service < out[j].Service
+		}
+		if out[i].BucketStartUS != out[j].BucketStartUS {
+			return out[i].BucketStartUS < out[j].BucketStartUS
+		}
+		if out[i].CreatedUS != out[j].CreatedUS {
+			return out[i].CreatedUS < out[j].CreatedUS
+		}
+		return out[i].SegmentID < out[j].SegmentID
+	})
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
 func (m *Manifest) MarkExpired(_ context.Context, ids []string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -309,10 +348,37 @@ func (m *Manifest) RevertExpired(_ context.Context, claim domain.ExpireClaim) er
 	return nil
 }
 
-func (m *Manifest) ListCompactedBefore(_ context.Context, updatedBefore int64, limit int) ([]domain.ChunkManifest, error) {
-	return m.list(func(c domain.ChunkManifest) bool {
-		return c.State == domain.ChunkCompacted && c.UpdatedUS < updatedBefore
-	}, limit), nil
+func (m *Manifest) ListCompactedBefore(ctx context.Context, updatedBefore int64, limit int) ([]domain.ChunkManifest, error) {
+	return m.ListCompactedBeforeAfter(ctx, updatedBefore, 0, "", limit)
+}
+
+// ListCompactedBeforeAfter implements the retention janitor's keyset pagination
+// over the (updated_us, segment_id) order, matching the SQL repository.
+func (m *Manifest) ListCompactedBeforeAfter(_ context.Context, updatedBeforeUS, afterUpdatedUS int64, afterSegmentID string, limit int) ([]domain.ChunkManifest, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []domain.ChunkManifest
+	for _, c := range m.rows {
+		if c.State != domain.ChunkCompacted || c.UpdatedUS >= updatedBeforeUS {
+			continue
+		}
+		if afterSegmentID != "" {
+			if c.UpdatedUS < afterUpdatedUS || (c.UpdatedUS == afterUpdatedUS && c.SegmentID <= afterSegmentID) {
+				continue
+			}
+		}
+		out = append(out, c)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].UpdatedUS != out[j].UpdatedUS {
+			return out[i].UpdatedUS < out[j].UpdatedUS
+		}
+		return out[i].SegmentID < out[j].SegmentID
+	})
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
 }
 
 func (m *Manifest) list(pred func(domain.ChunkManifest) bool, limit int) []domain.ChunkManifest {
@@ -331,7 +397,10 @@ func (m *Manifest) list(pred func(domain.ChunkManifest) bool, limit int) []domai
 		if out[i].BucketStartUS != out[j].BucketStartUS {
 			return out[i].BucketStartUS < out[j].BucketStartUS
 		}
-		return out[i].CreatedUS < out[j].CreatedUS
+		if out[i].CreatedUS != out[j].CreatedUS {
+			return out[i].CreatedUS < out[j].CreatedUS
+		}
+		return out[i].SegmentID < out[j].SegmentID
 	})
 	if limit > 0 && len(out) > limit {
 		out = out[:limit]

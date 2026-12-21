@@ -155,8 +155,8 @@ func TestStuckDeadLetterSinkDoesNotStallReads(t *testing.T) {
 	// The retry pass is stuck in the sink; a normal entry appended now must still
 	// be read and inserted because the pass is cut off at its deadline.
 	h.appendLogs("svc", logRec(kernel.LevelError, "svc", "ok"))
-	waitFor(t, "the normal entry inserted while the dead-letter queue is stuck", func() bool {
-		return len(h.logs.snapshot()) == 1
+	waitFor(t, "the normal entry inserted and acknowledged while the dead-letter queue is stuck", func() bool {
+		return len(h.logs.snapshot()) == 1 && h.pending() == 1
 	})
 	require.EqualValues(t, 1, h.pending(), "only the poisoned entry still waits for the sink")
 	require.GreaterOrEqual(t, sink.callCount(), 1, "the sink was actually blocking the retry pass")

@@ -27,9 +27,9 @@ const (
 	// localMetaExt is the suffix of a metadata sidecar.
 	localMetaExt = ".json"
 	// localDirPerm is the mode of every directory the store creates.
-	localDirPerm = 0o755
+	localDirPerm = 0o700
 	// localFilePerm is the mode of the object and sidecar files.
-	localFilePerm = 0o644
+	localFilePerm = 0o600
 	// localTmpMaxAge is the age beyond which a file left in the staging
 	// directory is considered crash residue. NewLocal removes only files older
 	// than this, so a process that starts while another one shares the
@@ -96,9 +96,9 @@ func NewLocal(dir string) (*Local, error) {
 		metaDir: filepath.Join(root, localMetaDir),
 		tmpDir:  filepath.Join(root, localTmpDir),
 	}
-	for _, sub := range []string{l.dataDir, l.metaDir, l.tmpDir} {
-		if err := os.MkdirAll(sub, localDirPerm); err != nil {
-			return nil, fmt.Errorf("objstore: local store directory %q: %w", sub, err)
+	for _, dir := range []string{l.root, l.dataDir, l.metaDir, l.tmpDir} {
+		if err := ensureLocalDir(dir); err != nil {
+			return nil, fmt.Errorf("objstore: local store directory %q: %w", dir, err)
 		}
 	}
 	if err := l.cleanupStaging(); err != nil {
@@ -109,6 +109,15 @@ func NewLocal(dir string) (*Local, error) {
 
 // Root returns the absolute root directory of the store.
 func (l *Local) Root() string { return l.root }
+
+// ensureLocalDir creates dir (and parents) with 0700 and tightens an existing
+// directory left by an older release.
+func ensureLocalDir(dir string) error {
+	if err := os.MkdirAll(dir, localDirPerm); err != nil {
+		return err
+	}
+	return os.Chmod(dir, localDirPerm)
+}
 
 // cleanupStaging removes the staging files of a previous (crashed) process.
 func (l *Local) cleanupStaging() error {
@@ -234,17 +243,13 @@ func (l *Local) Put(ctx context.Context, key string, body io.Reader, size int64,
 		return fmt.Errorf("objstore: put %q: chmod staging file: %w", key, err)
 	}
 
-	// 2. Publish the metadata first: a reader that sees the new object always
-	// sees metadata that belongs to it (Put replaces the whole metadata set).
-	if err := l.writeMeta(key, meta); err != nil {
-		_ = os.Remove(tmpName)
-		return err
-	}
-
-	// 3. Publish the object with an atomic rename, then make the directory entry
-	// durable (best effort: not every file system supports fsync on a directory).
+	// 2. Publish the object first with an atomic rename, then make the directory
+	// entry durable (best effort: not every file system supports fsync on a
+	// directory). Publishing data before metadata means a crash can leave new
+	// object bytes with the old (or no) sidecar, never a new sidecar pointing at
+	// old data.
 	dataPath := l.dataPath(key)
-	if err := os.MkdirAll(filepath.Dir(dataPath), localDirPerm); err != nil {
+	if err := ensureLocalDir(filepath.Dir(dataPath)); err != nil {
 		_ = os.Remove(tmpName)
 		return fmt.Errorf("objstore: put %q: create object directory: %w", key, err)
 	}
@@ -253,6 +258,11 @@ func (l *Local) Put(ctx context.Context, key string, body io.Reader, size int64,
 		return fmt.Errorf("objstore: put %q: publish object: %w", key, err)
 	}
 	fsyncDir(filepath.Dir(dataPath))
+
+	// 3. Atomically publish the metadata sidecar (staged in tmp/ and renamed).
+	if err := l.writeMeta(key, meta); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -287,7 +297,7 @@ func (l *Local) writeMeta(key string, meta map[string]string) error {
 		return fmt.Errorf("objstore: put %q: chmod metadata: %w", key, err)
 	}
 	metaPath := l.metaPath(key)
-	if err := os.MkdirAll(filepath.Dir(metaPath), localDirPerm); err != nil {
+	if err := ensureLocalDir(filepath.Dir(metaPath)); err != nil {
 		_ = os.Remove(tmpName)
 		return fmt.Errorf("objstore: put %q: create metadata directory: %w", key, err)
 	}
@@ -451,9 +461,9 @@ func (l *Local) pruneEmptyDirs(root, dir string) {
 }
 
 // List calls fn for every object whose key starts with prefix, in lexicographic
-// key order. The whole object table is collected first: the directory order of
-// the file system (which compares path segments) is not the key order ("a.b"
-// sorts before "a/b" while a/b lives in a subdirectory).
+// key order. Only the keys are collected/sorted in memory; stat and metadata are
+// loaded one object at a time right before its callback, which keeps the peak
+// memory small even for a bucket with a very large number of objects.
 func (l *Local) List(ctx context.Context, prefix string, fn func(ObjectInfo) error) error {
 	if fn == nil {
 		return errors.New("objstore: nil list callback")
@@ -461,15 +471,30 @@ func (l *Local) List(ctx context.Context, prefix string, fn func(ObjectInfo) err
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	infos, err := l.collect(ctx, prefix)
+	keys, err := l.collectKeys(ctx, prefix)
 	if err != nil {
 		return err
 	}
-	sort.Slice(infos, func(i, j int) bool { return infos[i].Key < infos[j].Key })
-	for _, info := range infos {
+	sort.Strings(keys)
+	for _, key := range keys {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		fi, err := os.Stat(l.dataPath(key))
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				continue // deleted between the walk and the callback
+			}
+			return fmt.Errorf("objstore: list %q: stat %q: %w", prefix, key, err)
+		}
+		if fi.IsDir() {
+			continue
+		}
+		meta, err := l.readMeta(key)
+		if err != nil {
+			return fmt.Errorf("objstore: list %q: %s: %w", prefix, key, err)
+		}
+		info := ObjectInfo{Key: key, Size: fi.Size(), ModTime: fi.ModTime().UTC(), Meta: meta}
 		if err := fn(info); err != nil {
 			return err
 		}
@@ -477,11 +502,11 @@ func (l *Local) List(ctx context.Context, prefix string, fn func(ObjectInfo) err
 	return nil
 }
 
-// collect walks the data directory and returns the objects under prefix. Direct
-// sub-trees that cannot contain a match are pruned, so a listing of one prefix
-// does not read the whole store.
-func (l *Local) collect(ctx context.Context, prefix string) ([]ObjectInfo, error) {
-	var infos []ObjectInfo
+// collectKeys walks the data directory and returns the keys under prefix.
+// Direct sub-trees that cannot contain a match are pruned, so a listing of one
+// prefix does not read the whole store.
+func (l *Local) collectKeys(ctx context.Context, prefix string) ([]string, error) {
+	var keys []string
 	err := filepath.WalkDir(l.dataDir, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			if path == l.dataDir && errors.Is(walkErr, fs.ErrNotExist) {
@@ -513,24 +538,13 @@ func (l *Local) collect(ctx context.Context, prefix string) ([]ObjectInfo, error
 		if !strings.HasPrefix(key, prefix) {
 			return nil
 		}
-		fi, err := entry.Info()
-		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				return nil // deleted while walking
-			}
-			return err
-		}
-		meta, err := l.readMeta(key)
-		if err != nil {
-			return fmt.Errorf("%s: %w", key, err)
-		}
-		infos = append(infos, ObjectInfo{Key: key, Size: fi.Size(), ModTime: fi.ModTime().UTC(), Meta: meta})
+		keys = append(keys, key)
 		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("objstore: list %q: %w", prefix, err)
 	}
-	return infos, nil
+	return keys, nil
 }
 
 // fsyncDir makes a directory entry durable. It is best effort: some file systems

@@ -590,10 +590,32 @@ func (r *ManifestRepository) ListExpired(ctx context.Context, kind domain.Segmen
 	}
 	query := "SELECT " + r.selectAll + " FROM " + r.quotedTable +
 		" WHERE state IN (?, ?) AND kind = ? AND bucket_start_us < ?" +
-		" ORDER BY service ASC, bucket_start_us ASC, created_us ASC"
+		" ORDER BY service ASC, bucket_start_us ASC, created_us ASC, segment_id ASC"
 	args := []any{int64(domain.ChunkCommitted), int64(domain.ChunkCompacted), int64(kind), beforeBucketUS}
 	query, args = withLimit(query, args, limit)
 	return r.queryList(ctx, query, args, "list expired")
+}
+
+// ListExpiredAfter implements the retention janitor's stable keyset pagination
+// over the (service, bucket_start_us, created_us, segment_id) order. An empty
+// afterSegmentID starts at the beginning of the range.
+func (r *ManifestRepository) ListExpiredAfter(ctx context.Context, kind domain.SegmentKind, beforeBucketUS int64,
+	afterService string, afterBucketUS, afterCreatedUS int64, afterSegmentID string, limit int) ([]domain.ChunkManifest, error) {
+	if err := r.check(); err != nil {
+		return nil, err
+	}
+	query := "SELECT " + r.selectAll + " FROM " + r.quotedTable +
+		" WHERE state IN (?, ?) AND kind = ? AND bucket_start_us < ?"
+	args := []any{int64(domain.ChunkCommitted), int64(domain.ChunkCompacted), int64(kind), beforeBucketUS}
+	if afterSegmentID != "" {
+		query += " AND (service > ? OR (service = ? AND (bucket_start_us > ? OR" +
+			" (bucket_start_us = ? AND (created_us > ? OR (created_us = ? AND segment_id > ?))))))"
+		args = append(args, afterService, afterService, afterBucketUS, afterBucketUS,
+			afterCreatedUS, afterCreatedUS, afterSegmentID)
+	}
+	query += " ORDER BY service ASC, bucket_start_us ASC, created_us ASC, segment_id ASC"
+	query, args = withLimit(query, args, limit)
+	return r.queryList(ctx, query, args, "list expired after")
 }
 
 // ListExpiredPage is ListExpired with an offset cursor. The retention Janitor
@@ -702,15 +724,26 @@ func (r *ManifestRepository) MarkExpired(ctx context.Context, segmentIDs []strin
 
 // ListCompactedBefore implements domain.ChunkManifestRepository.
 func (r *ManifestRepository) ListCompactedBefore(ctx context.Context, updatedBeforeUS int64, limit int) ([]domain.ChunkManifest, error) {
+	return r.ListCompactedBeforeAfter(ctx, updatedBeforeUS, 0, "", limit)
+}
+
+// ListCompactedBeforeAfter implements the retention janitor's stable keyset
+// pagination over the (updated_us, segment_id) order. An empty afterSegmentID
+// starts at the beginning of the range.
+func (r *ManifestRepository) ListCompactedBeforeAfter(ctx context.Context, updatedBeforeUS, afterUpdatedUS int64, afterSegmentID string, limit int) ([]domain.ChunkManifest, error) {
 	if err := r.check(); err != nil {
 		return nil, err
 	}
 	query := "SELECT " + r.selectAll + " FROM " + r.quotedTable +
-		" WHERE state = ? AND updated_us < ?" +
-		" ORDER BY updated_us ASC, segment_id ASC"
+		" WHERE state = ? AND updated_us < ?"
 	args := []any{int64(domain.ChunkCompacted), updatedBeforeUS}
+	if afterSegmentID != "" {
+		query += " AND (updated_us > ? OR (updated_us = ? AND segment_id > ?))"
+		args = append(args, afterUpdatedUS, afterUpdatedUS, afterSegmentID)
+	}
+	query += " ORDER BY updated_us ASC, segment_id ASC"
 	query, args = withLimit(query, args, limit)
-	return r.queryList(ctx, query, args, "list compacted")
+	return r.queryList(ctx, query, args, "list compacted after")
 }
 
 // ListCommittedSince implements domain.CommittedSinceLister: the COMMITTED

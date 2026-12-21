@@ -111,13 +111,28 @@ func (s *JanitorStats) Add(o JanitorStats) {
 	s.Errors += o.Errors
 }
 
-// ExpiredPager is the optional repository extension the Janitor uses to advance
-// past a page of expired segments that must keep their objects because they are
-// still in their grace period. Implementations page the ListExpired result with
-// an offset; the MySQL repository implements it. Repositories without it keep
-// the smaller (but safe) fallback behaviour of stopping at such a page.
+// ExpiredPager is the legacy offset-paged listing. It is kept as a fallback for
+// repositories without keyset support only; the Janitor uses ExpiredKeysetPager
+// on the production and in-memory repositories.
 type ExpiredPager interface {
 	ListExpiredPage(ctx context.Context, kind logdom.SegmentKind, beforeBucketUS int64, offset, limit int) ([]logdom.ChunkManifest, error)
+}
+
+// ExpiredKeysetPager lists one page of expired segments strictly after the
+// (service, bucket_start_us, created_us, segment_id) cursor. A stable keyset
+// cursor is required because state updates remove rows from the result set: an
+// OFFSET would skip rows after the previous page expired. An empty afterID means
+// "start from the beginning".
+type ExpiredKeysetPager interface {
+	ListExpiredAfter(ctx context.Context, kind logdom.SegmentKind, beforeBucketUS int64,
+		afterService string, afterBucketUS, afterCreatedUS int64, afterSegmentID string, limit int) ([]logdom.ChunkManifest, error)
+}
+
+// CompactedKeysetPager lists one page of COMPACTED segments strictly after the
+// (updated_us, segment_id) cursor, so a failed/grace row cannot pin the page
+// head forever.
+type CompactedKeysetPager interface {
+	ListCompactedBeforeAfter(ctx context.Context, updatedBeforeUS, afterUpdatedUS int64, afterSegmentID string, limit int) ([]logdom.ChunkManifest, error)
 }
 
 // Janitor expires cold segments: it deletes their S3 objects and marks the
@@ -169,18 +184,33 @@ func (j *Janitor) RunOnce(ctx context.Context, now time.Time) (JanitorStats, err
 	// minute ago must not disappear before its grace period is over just because
 	// its receive bucket is very old (R1-026).
 	graceCutoffUS := now.Add(-j.cfg.GracePeriod).UnixMicro()
+	keyset, hasKeyset := j.manifests.(ExpiredKeysetPager)
 	pager, canPage := j.manifests.(ExpiredPager)
 	for _, kind := range []logdom.SegmentKind{logdom.SegmentLog, logdom.SegmentSpan} {
 		offset := 0
+		var (
+			hasCursor    bool
+			cursorSvc    string
+			cursorBucket int64
+			cursorCreate int64
+			cursorID     string
+		)
 		for {
 			if err := ctx.Err(); err != nil {
 				return stats, err
 			}
 			var listed []logdom.ChunkManifest
 			var err error
-			if canPage {
+			switch {
+			case hasKeyset:
+				service, bucket, created, id := "", int64(0), int64(0), ""
+				if hasCursor {
+					service, bucket, created, id = cursorSvc, cursorBucket, cursorCreate, cursorID
+				}
+				listed, err = keyset.ListExpiredAfter(ctx, kind, cutoffUS, service, bucket, created, id, j.cfg.BatchSize)
+			case canPage:
 				listed, err = pager.ListExpiredPage(ctx, kind, cutoffUS, offset, j.cfg.BatchSize)
-			} else {
+			default:
 				listed, err = j.manifests.ListExpired(ctx, kind, cutoffUS, j.cfg.BatchSize)
 			}
 			if err != nil {
@@ -189,41 +219,77 @@ func (j *Janitor) RunOnce(ctx context.Context, now time.Time) (JanitorStats, err
 			if len(listed) == 0 {
 				break
 			}
+			// Advance the cursor from this page's sort key before expiring rows:
+			// expiring removes them from the result set, and the next page must
+			// start after the last listed row, never at an OFFSET that would skip
+			// rows when the set shrinks.
+			if hasKeyset {
+				last := listed[len(listed)-1]
+				cursorSvc, cursorBucket, cursorCreate, cursorID = last.Service, last.BucketStartUS, last.CreatedUS, last.SegmentID
+				hasCursor = true
+			}
 			batch := j.withinGrace(listed, graceCutoffUS)
 			if len(batch) == 0 {
-				// The whole page is still inside its grace period. Do not abort
-				// the sweep: advance past it and keep looking for older segments
-				// behind it (N-05).
-				if !canPage || len(listed) < j.cfg.BatchSize {
-					break
-				}
-				offset += len(listed)
-				continue
+				// The whole page is still inside its grace period: advance past it
+				// (N-05), but do not confuse this with a failure to make progress.
+			} else {
+				_, s := j.expire(ctx, batch, graceCutoffUS, now.UnixMicro())
+				stats.Add(s)
+				// A page where every claim/delete failed still advanced the cursor:
+				// the next page must be visited so later expired segments are not
+				// starved by a persistently failing row.
 			}
-			done, s := j.expire(ctx, batch, graceCutoffUS, now.UnixMicro())
-			stats.Add(s)
-			if len(listed) < j.cfg.BatchSize || done == 0 {
+			if len(listed) < j.cfg.BatchSize {
 				break
+			}
+			if canPage && !hasKeyset {
+				offset += len(listed)
 			}
 		}
 	}
 
 	// (b) Compacted grace period: the merged object is authoritative, so the
 	// sources may go away once their readers had time to finish.
+	compactedKeyset, hasCompactedKeyset := j.manifests.(CompactedKeysetPager)
+	var (
+		hasCompactedCursor bool
+		afterUpdatedUS     int64
+		afterSegmentID     string
+	)
 	for {
 		if err := ctx.Err(); err != nil {
 			return stats, err
 		}
-		batch, err := j.manifests.ListCompactedBefore(ctx, graceCutoffUS, j.cfg.BatchSize)
+		var batch []logdom.ChunkManifest
+		var err error
+		if hasCompactedKeyset {
+			if hasCompactedCursor {
+				batch, err = compactedKeyset.ListCompactedBeforeAfter(ctx, graceCutoffUS, afterUpdatedUS, afterSegmentID, j.cfg.BatchSize)
+			} else {
+				batch, err = compactedKeyset.ListCompactedBeforeAfter(ctx, graceCutoffUS, 0, "", j.cfg.BatchSize)
+			}
+		} else {
+			batch, err = j.manifests.ListCompactedBefore(ctx, graceCutoffUS, j.cfg.BatchSize)
+		}
 		if err != nil {
 			return stats, fmt.Errorf("retention: list compacted segments: %w", err)
 		}
 		if len(batch) == 0 {
 			break
 		}
+		if hasCompactedKeyset {
+			last := batch[len(batch)-1]
+			afterUpdatedUS, afterSegmentID = last.UpdatedUS, last.SegmentID
+			hasCompactedCursor = true
+		}
 		done, s := j.expire(ctx, batch, graceCutoffUS, now.UnixMicro())
 		stats.Add(s)
-		if len(batch) < j.cfg.BatchSize || done == 0 {
+		if len(batch) < j.cfg.BatchSize {
+			break
+		}
+		if !hasCompactedKeyset && done == 0 {
+			// Legacy repositories without a cursor cannot advance past a page that
+			// made no progress; production/memory use the keyset path above.
 			break
 		}
 	}

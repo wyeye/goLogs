@@ -2,6 +2,8 @@ package application
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -365,8 +367,11 @@ func (s *Service) process(ctx context.Context, in processInput) (Result, *domain
 		s.deps.Metrics.AddIngestRejected(reason, 1)
 	}
 
-	var keptLogs []indexedLog
-	var keptSpans []tracingdomain.Span
+	// Pre-size the kept slices to the batch size and fill them by index: the
+	// hot path avoids repeated growth copies of the large record structs.
+	keptLogs := make([]indexedLog, len(in.records))
+	keptSpans := make([]tracingdomain.Span, len(in.records))
+	logCount, spanCount := 0, 0
 	for i, raw := range in.records {
 		if in.kind == buffer.KindLog {
 			rec, reason := s.norm.NormalizeLog(raw, in.res, recvUS)
@@ -374,7 +379,8 @@ func (s *Service) process(ctx context.Context, in processInput) (Result, *domain
 				reject(i, reason)
 				continue
 			}
-			keptLogs = append(keptLogs, indexedLog{rec: rec, index: i})
+			keptLogs[logCount] = indexedLog{rec: rec, index: i}
+			logCount++
 			continue
 		}
 		sp, reason := s.norm.NormalizeSpan(raw, in.res, recvUS)
@@ -382,8 +388,11 @@ func (s *Service) process(ctx context.Context, in processInput) (Result, *domain
 			reject(i, reason)
 			continue
 		}
-		keptSpans = append(keptSpans, sp)
+		keptSpans[spanCount] = sp
+		spanCount++
 	}
+	keptLogs = keptLogs[:logCount]
+	keptSpans = keptSpans[:spanCount]
 
 	// SamplingPolicy (logs only; spans are sampled by the SDK, docs/decisions.md D-09).
 	dropped := 0
@@ -394,17 +403,19 @@ func (s *Service) process(ctx context.Context, in processInput) (Result, *domain
 				slog.String("app", in.app.AppName), slog.String("err", err.Error()))
 			rules = nil
 		}
-		kept := keptLogs[:0]
-		for _, il := range keptLogs {
+		keptCount := 0
+		for i := range keptLogs {
+			il := keptLogs[i]
 			seed := samplingSeed(in.opts.BatchID, recvUS, il.index)
 			if s.sampler.Decide(rules, in.res.Service, il.rec.Level, seed) == domain.SamplingDrop {
 				dropped++
 				s.deps.Metrics.AddIngestDropped("sampling_rule", 1)
 				continue
 			}
-			kept = append(kept, il)
+			keptLogs[keptCount] = il
+			keptCount++
 		}
-		keptLogs = kept
+		keptLogs = keptLogs[:keptCount]
 	}
 
 	// Rate limit on decompressed bytes (per node, in-process).
@@ -433,6 +444,11 @@ func (s *Service) process(ctx context.Context, in processInput) (Result, *domain
 				s.deps.Logger.ErrorContext(ctx, "ingest: quota counter failed",
 					slog.String("app", in.app.AppName), slog.String("err", err.Error()))
 			} else if !allowed {
+				// The rate limit was charged before the quota check; give the
+				// tokens back because this request stores nothing (R1-018).
+				if rateCharged && in.app.RateLimitBps != nil {
+					s.limiter.refund(in.app.AppID, in.opts.Bytes)
+				}
 				wait := untilNextDay(recv, s.loc)
 				if wait > s.cfg.MaxRetryAfter {
 					wait = s.cfg.MaxRetryAfter
@@ -490,6 +506,19 @@ func (s *Service) process(ctx context.Context, in processInput) (Result, *domain
 	// (docs/decisions.md D-05). A collector that lost its snowflake node id
 	// refuses the batch with 503 instead of minting colliding ids (R1-005).
 	for i := range keptLogs {
+		// A batch with a batch_id gets an id derived deterministically from
+		// (batch_id, record index), so a retry after a Redis failover/expiry
+		// generates the exact same primary keys (docs/storage.md §3.4). The
+		// revocable generator is still consulted as the node-lease barrier: a
+		// collector that lost its lease must refuse the batch (R1-005).
+		if in.opts.BatchID != "" {
+			if _, perr := s.nextID(recv); perr != nil {
+				refund(totalRecords)
+				return Result{}, perr
+			}
+			keptLogs[i].rec.ID = deterministicRecordID(in.opts.BatchID, keptLogs[i].index)
+			continue
+		}
 		id, perr := s.nextID(recv)
 		if perr != nil {
 			refund(totalRecords)
@@ -501,6 +530,13 @@ func (s *Service) process(ctx context.Context, in processInput) (Result, *domain
 	outcome, perr := s.appendEntries(ctx, in, recvUS, keptLogs, keptSpans)
 	if perr != nil {
 		refund(totalRecords - outcome.appended)
+		// Records appended before the failure/cancellation are already durable:
+		// account for them so usage and ingest metrics match what was stored.
+		if outcome.appended > 0 {
+			s.recordUsage(in, recv, outcome.appended, 0, totalRecords, outcome)
+			s.deps.Metrics.AddIngestBytes(in.app.AppName, storedBytes(in.opts.Bytes, outcome.appended, totalRecords))
+			s.deps.Metrics.AddIngestRecords(in.kindName, int64(outcome.appended))
+		}
 		return Result{}, perr
 	}
 	appended, alreadyStored := outcome.appended, outcome.alreadyStored
@@ -523,13 +559,50 @@ func (s *Service) process(ctx context.Context, in processInput) (Result, *domain
 		}
 	}
 
-	s.recordUsage(in, recv, appended, dropped, keptLogs, keptSpans)
-	s.deps.Metrics.AddIngestBytes(in.app.AppName, in.opts.Bytes)
+	s.recordUsage(in, recv, appended, dropped, totalRecords, outcome)
+	stored := storedBytes(in.opts.Bytes, appended, totalRecords)
+	s.deps.Metrics.AddIngestBytes(in.app.AppName, stored)
 	s.deps.Metrics.AddIngestRecords(in.kindName, int64(appended))
 
 	res.Accepted = appended
 	res.Dropped = dropped
 	return res, nil
+}
+
+// deterministicRecordID derives the stable record id of one record from its
+// batch id and index in the request. The value is a positive 63-bit integer so
+// it stays compatible with the BIGINT/Snowflake storage format; adding the
+// index keeps the ids strictly increasing within the batch. Two different
+// batches collide only if their 62-bit hashes fall within the batch length of
+// each other (negligible), and a retry of the same batch reproduces the exact
+// same ids.
+func deterministicRecordID(batchID string, index int) kernel.RecordID {
+	sum := sha256.Sum256([]byte(batchID))
+	h := binary.BigEndian.Uint64(sum[:8]) & ((1 << 62) - 1)
+	if h == 0 {
+		h = 1
+	}
+	if index < 0 {
+		index = 0
+	}
+	return kernel.RecordID(int64(h) + int64(index))
+}
+
+// storedBytes returns the share of the request bytes attributable to accepted
+// records. A fully stored batch keeps the full protocol size (the historical
+// accounting); a partial retry/append only counts the records this attempt
+// stored so repeated retries do not inflate the byte counters.
+func storedBytes(total int64, accepted, totalRecords int) int64 {
+	if total <= 0 || accepted <= 0 {
+		if totalRecords == 0 && total > 0 {
+			return total
+		}
+		return 0
+	}
+	if totalRecords <= 0 || accepted >= totalRecords {
+		return total
+	}
+	return total * int64(accepted) / int64(totalRecords)
 }
 
 // Live Tail publishing bounds. Live Tail is best effort and sits in the request
@@ -619,8 +692,12 @@ type appendOutcome struct {
 	alreadyStored int
 	// tailLogs are the log records this attempt appended, in request order. Live
 	// Tail publishes exactly these: the parts an earlier attempt stored were
-	// already published then.
+	// already published then. Usage Warn/Error counters use the same set, so a
+	// partially appended or replayed batch does not double count them.
 	tailLogs []indexedLog
+	// appendedSpans are the span records this attempt appended, in request
+	// order, for the same usage accounting.
+	appendedSpans []tracingdomain.Span
 }
 
 // appendEntries serializes the records to NDJSON and appends them to the
@@ -636,6 +713,10 @@ type appendOutcome struct {
 // exactly the missing parts and never duplicates records.
 func (s *Service) appendEntries(ctx context.Context, in processInput, recvUS int64, logs []indexedLog, spans []tracingdomain.Span) (appendOutcome, *domain.ProtocolError) {
 	var out appendOutcome
+	// Reserve the maximum result sizes once so the outcome accumulation never
+	// has to grow-copy slices of the large record structs.
+	out.tailLogs = make([]indexedLog, 0, len(logs))
+	out.appendedSpans = make([]tracingdomain.Span, 0, len(spans))
 	target := s.cfg.EntryTargetBytes
 	partitions := s.deps.Buffer.Partitions()
 	if partitions <= 0 {
@@ -659,10 +740,11 @@ func (s *Service) appendEntries(ctx context.Context, in processInput, recvUS int
 	// size cost ~6 MiB of zeroed memory per request. append's geometric growth
 	// is bounded by target because add flushes before exceeding it.
 	var payload, hotPayload []byte
-	count := 0       // records in payload
-	hotCount := 0    // of those, how many are in hotPayload
-	logsInPart := 0  // of those, how many are log records
-	logsFlushed := 0 // log records already consumed by earlier parts
+	count := 0        // records in payload
+	hotCount := 0     // of those, how many are in hotPayload
+	logsInPart := 0   // of those, how many are log records
+	logsFlushed := 0  // log records already consumed by earlier parts
+	spansFlushed := 0 // span records already consumed by earlier parts
 	part := 0
 	reset := func() {
 		// The flushed slices were handed to the buffer; start fresh ones lazily.
@@ -674,6 +756,7 @@ func (s *Service) appendEntries(ctx context.Context, in processInput, recvUS int
 			return nil
 		}
 		thisPart, thisCount, thisLogs := part, count, logsInPart
+		thisSpans := thisCount - thisLogs
 		thisHot, thisHotPayload := hotCount, hotPayload
 		state, perr := s.beginPart(ctx, in.app, in.opts.BatchID, thisPart, token)
 		if perr != nil {
@@ -685,6 +768,7 @@ func (s *Service) appendEntries(ctx context.Context, in processInput, recvUS int
 			// as already stored.
 			out.alreadyStored += thisCount
 			logsFlushed += thisLogs
+			spansFlushed += thisSpans
 			part++
 			reset()
 			return nil
@@ -701,8 +785,17 @@ func (s *Service) appendEntries(ctx context.Context, in processInput, recvUS int
 			HotPayload: thisHotPayload,
 			HotCount:   thisHot,
 		}
-		if _, err := s.appendEntry(ctx, partition, e); err != nil {
-			s.forgetPart(ctx, in.app, in.opts.BatchID, thisPart, token)
+		_, pending, err := s.appendEntry(ctx, partition, e, func(r groupCommitResult) {
+			if r.err != nil {
+				s.forgetPart(context.Background(), in.app, in.opts.BatchID, thisPart, token)
+				return
+			}
+			s.completePart(context.Background(), in.app, in.opts.BatchID, thisPart, token)
+		})
+		if err != nil {
+			if !pending {
+				s.forgetPart(ctx, in.app, in.opts.BatchID, thisPart, token)
+			}
 			s.deps.Logger.ErrorContext(ctx, "ingest: buffer append failed",
 				slog.String("app", in.app.AppName), slog.String("service", in.res.Service),
 				slog.Int("partition", partition), slog.String("err", err.Error()))
@@ -718,8 +811,22 @@ func (s *Service) appendEntries(ctx context.Context, in processInput, recvUS int
 		}
 		s.completePart(ctx, in.app, in.opts.BatchID, thisPart, token)
 		out.appended += thisCount
-		out.tailLogs = append(out.tailLogs, logs[logsFlushed:logsFlushed+thisLogs]...)
+		if thisLogs > 0 {
+			oldLen := len(out.tailLogs)
+			out.tailLogs = out.tailLogs[:oldLen+thisLogs]
+			for k := 0; k < thisLogs; k++ {
+				out.tailLogs[oldLen+k] = logs[logsFlushed+k]
+			}
+		}
+		if thisSpans > 0 {
+			oldLen := len(out.appendedSpans)
+			out.appendedSpans = out.appendedSpans[:oldLen+thisSpans]
+			for k := 0; k < thisSpans; k++ {
+				out.appendedSpans[oldLen+k] = spans[spansFlushed+k]
+			}
+		}
 		logsFlushed += thisLogs
+		spansFlushed += thisSpans
 		part++
 		reset()
 		return nil
@@ -791,11 +898,17 @@ func (s *Service) appendEntries(ctx context.Context, in processInput, recvUS int
 // (ingest.group_commit_window > 0) it is merged with concurrent entries of the
 // same partition/kind/service; either way the call returns only after the entry
 // is durably in the buffer, so the 202 invariant is unchanged.
-func (s *Service) appendEntry(ctx context.Context, partition int, e buffer.Entry) (string, error) {
+func (s *Service) appendEntry(ctx context.Context, partition int, e buffer.Entry, onAbandoned func(groupCommitResult)) (string, bool, error) {
 	if s.group == nil {
-		return s.deps.Buffer.Append(ctx, partition, e)
+		id, err := s.deps.Buffer.Append(ctx, partition, e)
+		if err != nil && ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+			// The buffer write was cancelled mid-flight: it may have reached Redis,
+			// so the caller must not roll back the dedupe marker.
+			return "", true, err
+		}
+		return id, false, err
 	}
-	return s.group.append(ctx, partition, e)
+	return s.group.appendWithStatus(ctx, partition, e, onAbandoned)
 }
 
 // samplingSeed derives the deterministic sampling seed of one record: the batch
@@ -808,8 +921,10 @@ func samplingSeed(batchID string, recvUS int64, index int) string {
 	return fmt.Sprintf("%d#%d", recvUS, index)
 }
 
-// recordUsage emits the usage counters of the batch (docs/decisions.md D-11).
-func (s *Service) recordUsage(in processInput, recv time.Time, accepted, dropped int, logs []indexedLog, spans []tracingdomain.Span) {
+// recordUsage emits the usage counters of the records this attempt appended
+// (docs/decisions.md D-11). Warn/Error counts come from the appended subset, so
+// a partial failure or a retry of an already stored part does not overcount.
+func (s *Service) recordUsage(in processInput, recv time.Time, accepted, dropped, totalRecords int, outcome appendOutcome) {
 	if s.deps.Usage == nil {
 		return
 	}
@@ -825,20 +940,20 @@ func (s *Service) recordUsage(in processInput, recv time.Time, accepted, dropped
 		Service:        in.res.Service,
 		HourUS:         hourStartUS(recv, s.loc),
 		Records:        int64(accepted),
-		Bytes:          in.opts.Bytes,
+		Bytes:          storedBytes(in.opts.Bytes, accepted, totalRecords),
 		DroppedRecords: int64(dropped),
 		DroppedBytes:   droppedBytes,
 	}
-	for i := range logs {
-		switch logs[i].rec.Level {
+	for i := range outcome.tailLogs {
+		switch outcome.tailLogs[i].rec.Level {
 		case kernel.LevelWarn:
 			delta.WarnCount++
 		case kernel.LevelError, kernel.LevelFatal:
 			delta.ErrorCount++
 		}
 	}
-	for i := range spans {
-		if spans[i].Status == tracingdomain.StatusError {
+	for i := range outcome.appendedSpans {
+		if outcome.appendedSpans[i].Status == tracingdomain.StatusError {
 			delta.ErrorCount++
 		}
 	}
