@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import type { Span, TraceDetail } from '../api/types';
 import { t } from '../i18n';
 import { formatDurationUs } from '../lib/time';
@@ -16,6 +17,8 @@ export interface WaterfallProps {
 }
 
 const INDENT_PX = 16;
+/** Fixed row height used by the virtualizer (matches CSS min-height 26px). */
+export const WATERFALL_ROW_HEIGHT = 26;
 
 /**
  * Custom DOM/SVG-free waterfall chart: indented tree + bars positioned by
@@ -36,6 +39,13 @@ export function Waterfall({
     () => layoutWaterfall(trace.spans, { widthPx, minSpanPx: 3, collapsed }),
     [trace.spans, widthPx, collapsed],
   );
+  const virtualizer = useVirtualizer({
+    count: layout.rows.length,
+    getScrollElement: () => containerRef.current,
+    estimateSize: () => WATERFALL_ROW_HEIGHT,
+    overscan: 12,
+    getItemKey: (index) => layout.rows[index]?.span.span_id ?? index,
+  });
 
   const toggle = (spanId: string): void => {
     setCollapsed((previous) => {
@@ -47,8 +57,20 @@ export function Waterfall({
   };
 
   const focusRow = (index: number): void => {
-    const rows = containerRef.current?.querySelectorAll<HTMLElement>('[data-testid="waterfall-row"]');
-    rows?.[index]?.focus();
+    if (index < 0 || index >= layout.rows.length) return;
+    const focus = (): boolean => {
+      const target = containerRef.current?.querySelector<HTMLElement>(
+        `[data-index="${index}"]`,
+      );
+      if (!target) return false;
+      target.focus();
+      return true;
+    };
+    if (focus()) return;
+    // The target row may be outside the rendered virtual window: scroll it
+    // into view first, then focus after React commits the new window.
+    virtualizer.scrollToIndex(index, { align: 'auto' });
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => focus());
   };
 
   const onRowKeyDown = (
@@ -111,15 +133,28 @@ export function Waterfall({
         role="tree"
         aria-label={t('Spans')}
         aria-activedescendant={selectedSpanId ? `span-row-${selectedSpanId}` : undefined}
+        style={{ height: Math.min(virtualizer.getTotalSize(), 520), overflowY: 'auto' }}
       >
-        {layout.rows.map((row, index) => {
-          const selected = row.span.span_id === selectedSpanId;
-          const dimmed = Boolean(highlightService && row.span.service !== highlightService);
-          const unreported = unreportedSpanIds?.has(row.span.span_id) ?? false;
-          return (
+        <div
+          style={{
+            height: virtualizer.getTotalSize(),
+            position: 'relative',
+            width: '100%',
+            flexShrink: 0,
+          }}
+        >
+          {virtualizer.getVirtualItems().map((virtualRow) => {
+            const index = virtualRow.index;
+            const row = layout.rows[index];
+            if (!row) return null;
+            const selected = row.span.span_id === selectedSpanId;
+            const dimmed = Boolean(highlightService && row.span.service !== highlightService);
+            const unreported = unreportedSpanIds?.has(row.span.span_id) ?? false;
+            return (
             <div
-              key={row.span.span_id}
+              key={virtualRow.key}
               id={`span-row-${row.span.span_id}`}
+              data-index={index}
               className={`waterfall-row ${selected ? 'selected' : ''} ${
                 row.isError ? 'has-error' : ''
               } ${dimmed ? 'is-dimmed' : ''} ${unreported ? 'is-unreported' : ''}`}
@@ -129,6 +164,14 @@ export function Waterfall({
               aria-level={row.depth + 1}
               aria-expanded={row.hasChildren ? !row.collapsed : undefined}
               data-testid="waterfall-row"
+              style={{
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                right: 0,
+                height: WATERFALL_ROW_HEIGHT,
+                transform: `translateY(${virtualRow.start}px)`,
+              }}
               onClick={() => onSelect(row.span)}
               onKeyDown={(event) =>
                 onRowKeyDown(event, index, row.span, row.hasChildren, row.collapsed)
@@ -183,8 +226,9 @@ export function Waterfall({
                 />
               </div>
             </div>
-          );
-        })}
+            );
+          })}
+        </div>
       </div>
       {layout.hiddenCount > 0 ? (
         <p className="muted small waterfall-hidden">

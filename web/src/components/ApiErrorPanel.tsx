@@ -15,6 +15,11 @@ const ERROR_TITLES: Record<string, string> = {
   QUERY_TIMEOUT: 'Query timed out',
   RATE_LIMITED: 'Rate limited',
   INVALID_PARAM: 'Invalid parameter',
+  FORBIDDEN_SERVICE: 'Service not allowed',
+  FORBIDDEN: 'Forbidden',
+  QUERY_BUSY: 'Query engine busy',
+  CONFLICT: 'Conflict',
+  TOO_MANY_STREAMS: 'Too many live streams',
 };
 
 function detailsOf(error: ApiError | null): Record<string, unknown> {
@@ -129,6 +134,36 @@ export function ApiErrorPanel({
           <button type="button" className="button button-primary" onClick={resetPagination}>
             {t('Reset pagination')}
           </button>
+        </div>
+      ) : null}
+
+      {code === 'FORBIDDEN_SERVICE' ? (
+        <div className="api-error-action">
+          <p>
+            {t(
+              'The console token is not allowed to query this service. Remove the service filter or use a token whose scope includes it.',
+            )}
+          </p>
+        </div>
+      ) : null}
+
+      {code === 'QUERY_BUSY' ? (
+        <div className="api-error-action">
+          <p>
+            {t(
+              'The query engine is busy with cold reads and did not scan any data. Wait a moment and retry.',
+            )}
+          </p>
+        </div>
+      ) : null}
+
+      {code === 'CONFLICT' ? (
+        <div className="api-error-action">
+          <p>
+            {t(
+              'This resource was modified by another request or the name already exists. Refresh the list and try again.',
+            )}
+          </p>
         </div>
       ) : null}
 

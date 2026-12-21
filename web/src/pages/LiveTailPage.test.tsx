@@ -25,6 +25,10 @@ class FakeEventSource {
   removeEventListener(type: string, listener: Listener): void {
     this.listeners.get(type)?.delete(listener);
   }
+  emit(type: string, data?: unknown): void {
+    const event = { data: data === undefined ? '' : JSON.stringify(data) } as MessageEvent;
+    for (const listener of this.listeners.get(type) ?? []) listener(event);
+  }
   close(): void {
     this.closed = true;
   }
@@ -245,5 +249,75 @@ describe('LiveTailPage', () => {
 
     expect(await screen.findByText(t('This application has no services to tail'))).toBeInTheDocument();
     expect(FakeEventSource.instances).toHaveLength(0);
+  });
+
+  it('clears the old buffer and reconnects when re-subscribing', async () => {
+    const user = userEvent.setup();
+    FakeEventSource.instances = [];
+    vi.stubGlobal('EventSource', FakeEventSource);
+    renderApp(['/logs/live']);
+
+    await user.click(await screen.findByLabelText(t('Services filter')));
+    await user.click(screen.getByRole('checkbox', { name: 'order-svc' }));
+    await user.click(screen.getByRole('button', { name: t('Subscribe') }));
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+
+    const makeStreamLog = (id: string, msg: string) => ({
+      id,
+      ts_us: NOW * 1000,
+      level: 'INFO',
+      service: 'order-svc',
+      instance: 'order-svc-1',
+      trace_id: '',
+      span_id: '',
+      msg,
+      fields: {},
+      flags: {},
+    });
+    FakeEventSource.instances[0]?.emit('log', makeStreamLog('old-1', 'old-stream-line'));
+    expect(await screen.findByText('old-stream-line')).toBeInTheDocument();
+
+    // Re-subscribing with the same filters starts a fresh stream and buffer.
+    await user.click(screen.getByRole('button', { name: t('Subscribe') }));
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(2));
+    await waitFor(() =>
+      expect(screen.queryByText('old-stream-line')).not.toBeInTheDocument(),
+    );
+    expect(screen.getByText(/0 行|0 rows/)).toBeInTheDocument();
+
+    FakeEventSource.instances[1]?.emit('log', makeStreamLog('new-1', 'new-stream-line'));
+    expect(await screen.findByText('new-stream-line')).toBeInTheDocument();
+  });
+
+  it('virtualizes large live buffers instead of rendering every row', async () => {
+    const user = userEvent.setup();
+    FakeEventSource.instances = [];
+    vi.stubGlobal('EventSource', FakeEventSource);
+    renderApp(['/logs/live']);
+
+    await user.click(await screen.findByLabelText(t('Services filter')));
+    await user.click(screen.getByRole('checkbox', { name: 'order-svc' }));
+    await user.click(screen.getByRole('button', { name: t('Subscribe') }));
+    await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
+
+    const source = FakeEventSource.instances[0] as FakeEventSource;
+    for (let i = 0; i < 120; i += 1) {
+      source.emit('log', {
+        id: `live-${i}`,
+        ts_us: NOW * 1000 + i,
+        level: 'INFO',
+        service: 'order-svc',
+        instance: 'order-svc-1',
+        trace_id: '',
+        span_id: '',
+        msg: `live-message-${i}`,
+        fields: {},
+        flags: {},
+      });
+    }
+    expect(await screen.findByText(/120 行|120 rows/)).toBeInTheDocument();
+    const rendered = document.querySelectorAll('.live-row');
+    expect(rendered.length).toBeGreaterThan(0);
+    expect(rendered.length).toBeLessThan(120);
   });
 });

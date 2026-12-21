@@ -531,7 +531,11 @@ export function StoragePage(): JSX.Element {
 
           {list(data.warnings).length > 0 ? (
             <p className="muted small" role="status">
-              {t('The report is partial: {warnings}', { warnings: list(data.warnings).join(', ') })}
+              {t('The report is partial: {warnings}', {
+                warnings: list(data.warnings)
+                  .map((warning) => t(warning))
+                  .join(', '),
+              })}
             </p>
           ) : null}
 

@@ -158,4 +158,23 @@ describe('serviceColor', () => {
     const colors = new Set(['gateway', 'order-svc', 'pay-svc', 'user-svc'].map(serviceColor));
     expect(colors.size).toBeGreaterThan(1);
   });
+
+  it('lays out 50k spans without overflowing the argument stack', () => {
+    const count = 50_000;
+    const start = 1_000_000;
+    const many: Span[] = [span({ span_id: 'root', start_us: start, duration_us: count })];
+    for (let index = 0; index < count - 1; index += 1) {
+      many.push(
+        span({
+          span_id: `s${index}`,
+          parent_span_id: 'root',
+          start_us: start + index,
+          duration_us: 1,
+        }),
+      );
+    }
+    const layout = layoutWaterfall(many, { widthPx: 800 });
+    expect(layout.rows).toHaveLength(count);
+    expect(layout.totalUs).toBe(count);
+  });
 });

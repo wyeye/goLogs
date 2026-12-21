@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiKey, App } from '../api/types';
 import { t } from '../i18n';
 import { renderApp } from '../test/renderApp';
@@ -223,5 +223,127 @@ describe('AdminPage keys', () => {
 
     await user.click(within(dialog).getByRole('button', { name: t('Close') }));
     expect(screen.queryByRole('dialog', { name: t('New API key') })).not.toBeInTheDocument();
+  });
+});
+
+
+describe('AdminPage sampling rules', () => {
+  const apps: App[] = [
+    { ...createdApp, id: '7', name: 'billing', keys: [] },
+    { ...createdApp, id: '8', name: 'orders', keys: [] },
+    { ...createdApp, id: '9', name: 'broken', keys: [] },
+  ];
+
+  const rule = (priority: number, service: string) => ({
+    id: `rule-${priority}`,
+    priority,
+    service,
+    level_range: { min: 'DEBUG', max: 'INFO' },
+    action: 'DROP',
+  });
+
+  function stubbedSamplingFetch() {
+    const calls: Array<{ url: URL; init?: RequestInit }> = [];
+    let resolveB: ((value: unknown) => void) | null = null;
+    const bRules = new Promise((resolve) => {
+      resolveB = resolve;
+    });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(
+        typeof input === 'string' ? input : input instanceof URL ? input.toString() : String(input),
+        'http://localhost',
+      );
+      calls.push({ url, init });
+      const jsonResponse = (status: number, body: unknown) =>
+        new Response(JSON.stringify(body), {
+          status,
+          headers: { 'content-type': 'application/json' },
+        });
+      if (url.pathname === '/api/v1/apps') return jsonResponse(200, { items: apps });
+      if (url.pathname === '/api/v1/apps/7/sampling-rules') {
+        return jsonResponse(200, { rules: [rule(10, 'billing-svc')] });
+      }
+      if (url.pathname === '/api/v1/apps/8/sampling-rules') {
+        return jsonResponse(200, await bRules);
+      }
+      if (url.pathname === '/api/v1/apps/9/sampling-rules') {
+        return jsonResponse(400, {
+          error: { code: 'INVALID_PARAM', message: 'rules unreadable' },
+        });
+      }
+      return jsonResponse(404, { error: { code: 'NOT_FOUND', message: 'no stub' } });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    return {
+      calls,
+      resolveB: (body: unknown) => resolveB?.(body),
+    };
+  }
+
+  it('clears the draft when the application changes and disables Save while loading', async () => {
+    const user = userEvent.setup();
+    stub.restore();
+    const custom = stubbedSamplingFetch();
+    renderApp(['/admin']);
+
+    await user.click(await screen.findByRole('tab', { name: t('Sampling rules') }));
+    expect(await screen.findByDisplayValue('billing-svc')).toBeInTheDocument();
+    const save = screen.getByRole('button', { name: t('Save rules') });
+    await waitFor(() => expect(save).toBeEnabled());
+
+    await user.selectOptions(screen.getByLabelText(t('App')), '8');
+    // The old app's draft must disappear immediately while the new rules load.
+    expect(screen.queryByDisplayValue('billing-svc')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: t('Save rules') })).toBeDisabled();
+
+    custom.resolveB({ rules: [rule(20, 'orders-svc')] });
+    expect(await screen.findByDisplayValue('orders-svc')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: t('Save rules') })).toBeEnabled(),
+    );
+    const putCalls = custom.calls.filter((call) => call.init?.method === 'PUT');
+    expect(putCalls).toHaveLength(0);
+    stub.restore();
+  });
+
+  it('keeps Save disabled and shows an error panel when loading that app rules fails', async () => {
+    const user = userEvent.setup();
+    stub.restore();
+    stubbedSamplingFetch();
+    renderApp(['/admin']);
+
+    await user.click(await screen.findByRole('tab', { name: t('Sampling rules') }));
+    expect(await screen.findByDisplayValue('billing-svc')).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText(t('App')), '9');
+
+    expect(await screen.findByText('rules unreadable')).toBeInTheDocument();
+    expect(screen.queryByDisplayValue('billing-svc')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: t('Save rules') })).toBeDisabled();
+    stub.restore();
+  });
+
+  it('renders appsQuery errors with retry and hides the rule editor', async () => {
+    const user = userEvent.setup();
+    stub.restore();
+    stub = stubFetch([
+      {
+        path: '/api/v1/apps',
+        status: 403,
+        body: { error: { code: 'FORBIDDEN', message: 'apps list forbidden' } },
+      },
+    ]);
+    renderApp(['/admin']);
+
+    await user.click(await screen.findByRole('tab', { name: t('Sampling rules') }));
+    expect(await screen.findByText('apps list forbidden')).toBeInTheDocument();
+    // No rule editor or Save button while the app list is unavailable.
+    expect(screen.queryByLabelText(t('App'))).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: t('Save rules') })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: t('Add rule') })).not.toBeInTheDocument();
+
+    const calls = () => stub.calls.filter((call) => call.url.pathname === '/api/v1/apps');
+    const before = calls().length;
+    await user.click(screen.getByRole('button', { name: t('Retry') }));
+    await waitFor(() => expect(calls().length).toBeGreaterThan(before));
   });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useAuth } from './AuthProvider';
 import { ActionButton } from '../components/Form';
 import { t } from '../i18n';
@@ -6,17 +6,31 @@ import { t } from '../i18n';
 /** Console token dialog, opened manually or automatically on a 401. */
 export function TokenDialog(): JSX.Element | null {
   const auth = useAuth();
+  const { dialogOpen, token, closeTokenDialog } = auth;
   const [value, setValue] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    if (auth.dialogOpen) {
-      setValue(auth.token ?? '');
+    if (dialogOpen) {
+      setValue(token ?? '');
       setError(null);
+      inputRef.current?.focus();
     }
-  }, [auth.dialogOpen, auth.token]);
+  }, [dialogOpen, token]);
 
-  if (!auth.dialogOpen) return null;
+  useEffect(() => {
+    if (!dialogOpen) return;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      closeTokenDialog();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [dialogOpen, closeTokenDialog]);
+
+  if (!dialogOpen) return null;
 
   const save = (): void => {
     if (!value.trim()) {
@@ -40,6 +54,7 @@ export function TokenDialog(): JSX.Element | null {
           {t('Token')}
         </label>
         <input
+          ref={inputRef}
           id="console-token"
           className="input mono"
           type="password"

@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useServiceInstances, useServices, useStatsOverview } from '../api/hooks';
 import type { ServiceSummary, StatsPoint } from '../api/types';
 import { ApiErrorPanel } from '../components/ApiErrorPanel';
+import { WarningsBanners } from '../components/StatsStrip';
 import { EmptyState, LoadingState } from '../components/States';
 import { TimeRangePicker } from '../components/TimeRangePicker';
 import { t } from '../i18n';
@@ -282,6 +283,12 @@ export function ServicesPage(): JSX.Element {
 
   const items: ServiceSummary[] = useMemo(() => servicesQuery.data?.items ?? [], [servicesQuery.data]);
   const selected = items.find((item) => item.name === expandedService) ?? null;
+  const warnings = [
+    ...new Set([
+      ...(servicesQuery.data?.warnings ?? []),
+      ...(statsQuery.data?.warnings ?? []),
+    ]),
+  ];
 
   const applyWindow = ({ fromMs: nextFrom, toMs: nextTo }: { fromMs: number; toMs: number }): void => {
     const next = new URLSearchParams(searchParams);
@@ -323,6 +330,8 @@ export function ServicesPage(): JSX.Element {
           maxWindowMs={THIRTY_ONE_DAYS_MS}
         />
       </header>
+
+      <WarningsBanners warnings={warnings} />
 
       {servicesQuery.isLoading ? <LoadingState /> : null}
       {servicesQuery.error ? (

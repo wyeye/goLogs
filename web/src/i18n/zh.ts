@@ -188,6 +188,17 @@ export const zh: Record<string, string> = {
   // ---- errors ----
   'Request failed': '请求失败',
   'API error {code}': '接口错误 {code}',
+  'Service not allowed': '无权访问所选服务',
+  'Forbidden': '无权限',
+  'Query engine busy': '查询引擎繁忙',
+  'Conflict': '请求冲突',
+  'Too many live streams': '实时日志并发流过多',
+  'The console token is not allowed to query this service. Remove the service filter or use a token whose scope includes it.':
+    '当前控制台令牌无权查询该服务。请移除对应的服务筛选，或改用包含该服务权限的令牌。',
+  'The query engine is busy with cold reads and did not scan any data. Wait a moment and retry.':
+    '查询引擎的冷读并发已满，本次未读取任何数据。请稍等片刻后重试。',
+  'This resource was modified by another request or the name already exists. Refresh the list and try again.':
+    '该资源已被其他请求修改，或名称已存在。请刷新列表后重试，避免覆盖他人的修改。',
   'This query allows a window of at most {duration}.': '该查询的时间窗最多 {duration}。',
   'Shrink to max': '缩小到上限',
   'Reset pagination': '重置分页',
@@ -209,6 +220,7 @@ export const zh: Record<string, string> = {
   'Live tail streams WARN+ and INFO logs in real time over SSE. History is not replayed.':
     '实时日志通过 SSE 实时推送，不补发历史数据。',
   'Subscribe': '订阅',
+  'Not subscribed': '未订阅',
   'Connecting...': '连接中…',
   'Live': '实时',
   'Reconnecting...': '重连中…',
@@ -239,6 +251,7 @@ export const zh: Record<string, string> = {
   'Status': '状态',
   'Any status': '全部状态',
   'Min duration (ms)': '最小耗时（毫秒）',
+  'Min duration must be between 0 and {max} ms': '最小耗时必须在 0 到 {max} 毫秒之间',
   'Sort': '排序',
   'Start time (newest first)': '开始时间（最新优先）',
   'Duration (longest first)': '耗时（最长优先）',
@@ -401,6 +414,9 @@ export const zh: Record<string, string> = {
   'Registered under several applications': '同名服务注册在多个应用下，无法归属',
   'shared by {count} apps': '被 {count} 个应用共用',
   'The report is partial: {warnings}': '报告不完整：{warnings}',
+  'catalog_unavailable': '应用目录不可用，按应用/服务的归属统计可能不完整',
+  'hot_table_count_failed': '部分热表的行数统计失败，按服务的数据库用量可能偏小',
+  'hot_tables_truncated': '热表数量超过统计上限，部分热表未计入按服务的用量',
   'Object storage is exact (segment manifest). Database usage is an estimate: the size of each hot table is split by row share. Database figures come from engine statistics and can lag.': '对象存储为精确值（分段清单）。数据库用量为估算：每张热表的大小按行数占比分摊；数据库数字来自引擎统计信息，可能滞后。',
 
   // ---- admin ----

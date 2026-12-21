@@ -31,6 +31,10 @@ export interface LogStreamOptions {
   reconnectMaxMs?: number;
   /** Stop after this many failures when the stream never opened (401/400). */
   maxReconnectAttempts?: number;
+  /** Short interval used to batch high-frequency SSE log events (default 16ms). */
+  batchMs?: number;
+  /** Change to force a fresh subscription (and empty buffer) even with same params. */
+  resetKey?: string | number;
 }
 
 export interface LogStreamResult {
@@ -81,6 +85,8 @@ export function useLogStream(
     reconnectBaseMs = 1000,
     reconnectMaxMs = 30_000,
     maxReconnectAttempts = 5,
+    batchMs = 16,
+    resetKey,
   } = options;
 
   const [rows, setRows] = useState<LogRecord[]>([]);
@@ -93,6 +99,8 @@ export function useLogStream(
 
   const pausedRef = useRef(false);
   const pendingRef = useRef<LogRecord[]>([]);
+  const queueRef = useRef<LogRecord[]>([]);
+  const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const attemptRef = useRef(0);
   const everOpenedRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -100,6 +108,8 @@ export function useLogStream(
   const rowsRef = useRef<LogRecord[]>([]);
   const maxRowsRef = useRef(maxRows);
   maxRowsRef.current = maxRows;
+  const batchMsRef = useRef(batchMs);
+  batchMsRef.current = batchMs;
 
   const servicesKey = params.services.join(',');
   const appId = params.appId ?? '';
@@ -117,7 +127,44 @@ export function useLogStream(
     if (overflow > 0) setOverflowDropped((dropped) => dropped + overflow);
   }, []);
 
+  const flushQueued = useCallback(() => {
+    if (flushTimerRef.current !== null) {
+      clearTimeout(flushTimerRef.current);
+      flushTimerRef.current = null;
+    }
+    const queued = queueRef.current;
+    if (queued.length === 0) return;
+    queueRef.current = [];
+    appendRows(queued);
+  }, [appendRows]);
+
+  const scheduleFlush = useCallback(() => {
+    if (flushTimerRef.current !== null) return;
+    flushTimerRef.current = setTimeout(() => {
+      flushTimerRef.current = null;
+      const queued = queueRef.current;
+      if (queued.length === 0) return;
+      queueRef.current = [];
+      appendRows(queued);
+    }, batchMsRef.current);
+  }, [appendRows]);
+
   useEffect(() => {
+    // Every new subscription (including re-subscribing the same filters)
+    // starts with an empty buffer, counters and an unpaused UI so records
+    // from two different streams are never mixed.
+    if (flushTimerRef.current !== null) {
+      clearTimeout(flushTimerRef.current);
+      flushTimerRef.current = null;
+    }
+    queueRef.current = [];
+    pendingRef.current = [];
+    rowsRef.current = [];
+    pausedRef.current = false;
+    setRows([]);
+    setPaused(false);
+    setLagged(0);
+    setOverflowDropped(0);
     // A new subscription gets a fresh backoff budget.
     attemptRef.current = 0;
     everOpenedRef.current = false;
@@ -176,7 +223,16 @@ export function useLogStream(
           }
           return;
         }
-        appendRows([record]);
+        // High-frequency SSE events are queued and flushed once per short
+        // interval instead of forcing one full re-render per log line.
+        const queue = queueRef.current;
+        queue.push(record);
+        if (queue.length > maxRowsRef.current) {
+          const overflow = queue.length - maxRowsRef.current;
+          queue.splice(0, overflow);
+          setOverflowDropped((n) => n + overflow);
+        }
+        scheduleFlush();
       });
 
       source.addEventListener('lagged', (event) => {
@@ -220,17 +276,25 @@ export function useLogStream(
         clearTimeout(timerRef.current);
         timerRef.current = null;
       }
+      if (flushTimerRef.current !== null) {
+        clearTimeout(flushTimerRef.current);
+        flushTimerRef.current = null;
+      }
+      queueRef.current = [];
       sourceRef.current?.close();
       sourceRef.current = null;
     };
     // Reconnect only when the subscription actually changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, servicesKey, appId, params.level_min, q, token, EventSourceImpl, reconnectBaseMs, reconnectMaxMs, maxReconnectAttempts, appendRows]);
+  }, [enabled, servicesKey, appId, params.level_min, q, token, EventSourceImpl, reconnectBaseMs, reconnectMaxMs, maxReconnectAttempts, resetKey, appendRows, scheduleFlush]);
 
   const pause = useCallback(() => {
+    // Flush logs that arrived just before pausing so they keep their order
+    // ahead of events buffered while paused.
+    flushQueued();
     pausedRef.current = true;
     setPaused(true);
-  }, []);
+  }, [flushQueued]);
 
   const resume = useCallback(() => {
     pausedRef.current = false;
@@ -241,6 +305,11 @@ export function useLogStream(
   }, [appendRows]);
 
   const clear = useCallback(() => {
+    if (flushTimerRef.current !== null) {
+      clearTimeout(flushTimerRef.current);
+      flushTimerRef.current = null;
+    }
+    queueRef.current = [];
     pendingRef.current = [];
     rowsRef.current = [];
     setRows([]);

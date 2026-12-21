@@ -466,4 +466,45 @@ describe('TraceDetailPage multi-service tracing', () => {
       'true',
     );
   });
+
+  it('loads more related logs when the first page has a next cursor', async () => {
+    const user = userEvent.setup();
+    const nextPage = {
+      ...relatedLogs,
+      items: [
+        {
+          id: 'log-3',
+          ts_us: T0 + 102_000,
+          level: 'WARN' as const,
+          service: 'order-svc',
+          instance: 'order-svc-1',
+          trace_id: TRACE_ID,
+          span_id: 'e9'.repeat(8),
+          msg: 'second page related log',
+          fields: {},
+        },
+      ],
+      next_cursor: null,
+    };
+    stub = stubFetch([
+      { path: `/api/v1/traces/${TRACE_ID}`, body: multiDetail },
+      {
+        path: '/api/v1/logs',
+        bodyFor: (url) =>
+          url.searchParams.get('cursor') === 'related-cursor-1'
+            ? nextPage
+            : { ...relatedLogs, next_cursor: 'related-cursor-1' },
+      },
+    ]);
+    renderApp([path]);
+
+    const aside = await screen.findByRole('complementary', { name: t('Selected span') });
+    expect(await within(aside).findByText('charging card')).toBeInTheDocument();
+    const more = await within(aside).findByRole('button', { name: t('Load more') });
+    await user.click(more);
+
+    expect(await within(aside).findByText('second page related log')).toBeInTheDocument();
+    const logCalls = stub.calls.filter((call) => call.url.pathname === '/api/v1/logs');
+    expect(logCalls.at(-1)?.url.searchParams.get('cursor')).toBe('related-cursor-1');
+  });
 });

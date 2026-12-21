@@ -9,6 +9,8 @@ export interface FetchRoute {
   path: string | RegExp;
   method?: string;
   status?: number;
+  /** Dynamic status derived from the request URL (overrides status). */
+  statusFor?: (url: URL, init?: RequestInit) => number;
   body?: unknown;
   /** Dynamic body derived from the request URL. */
   bodyFor?: (url: URL, init?: RequestInit) => unknown;
@@ -34,8 +36,8 @@ export function stubFetch(routes: FetchRoute[]): FetchStub {
         typeof route.path === 'string' ? url.pathname === route.path : route.path.test(url.pathname);
       if (!pathMatches) continue;
       if (route.method && route.method.toUpperCase() !== method) continue;
+      const status = route.statusFor ? route.statusFor(url, init) : route.status ?? 200;
       const body = route.bodyFor ? route.bodyFor(url, init) : route.body;
-      const status = route.status ?? 200;
       return new Response(JSON.stringify(body), {
         status,
         headers: { 'content-type': 'application/json' },

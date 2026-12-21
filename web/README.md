@@ -106,7 +106,7 @@ with domain validation, and SSE (`log`/`heartbeat`/`lagged`).
 ## Tests
 
 ```bash
-npm test -- --run     # 103 tests, 14 files
+npm test -- --run     # 272 tests, 36 files
 npm run lint
 npm run build
 ```

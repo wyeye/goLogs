@@ -110,8 +110,15 @@ export function layoutWaterfall(spans: Span[], options: LayoutOptions = {}): Wat
   }
 
   const byId = new Map(spans.map((span) => [span.span_id, span]));
-  const traceStart = Math.min(...spans.map((span) => span.start_us));
-  const traceEnd = Math.max(...spans.map((span) => span.start_us + span.duration_us));
+  // Avoid Math.min/max(...array) spreads: a 50k-span trace overflows the
+  // JavaScript argument stack.
+  let traceStart = Infinity;
+  let traceEnd = -Infinity;
+  for (const span of spans) {
+    if (span.start_us < traceStart) traceStart = span.start_us;
+    const end = span.start_us + span.duration_us;
+    if (end > traceEnd) traceEnd = end;
+  }
   const totalUs = Math.max(1, options.totalUs ?? traceEnd - traceStart);
 
   // Effective parent per span. Missing parents and self-parents become roots;

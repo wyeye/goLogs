@@ -13,6 +13,9 @@ export const RECENT_GAP_US = 5 * 60e6;
 export const CURSOR_TTL_MS = 15 * 60 * 1000;
 
 const CURSOR_SECRET = 'golog-mock-cursor-secret';
+const MIN_EPOCH_MS = 100_000_000_000;
+const MAX_EPOCH_MS = 8_640_000_000_000_000;
+const RFC3339_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 /** HTTP error carrying the API error envelope fields. */
 export class ApiError extends Error {
@@ -43,7 +46,9 @@ export function normalizeLevel(value) {
 }
 
 /**
- * Parse a time parameter: RFC3339 string or epoch-millisecond integer.
+ * Parse a time parameter: RFC3339 with an explicit offset or epoch-millisecond
+ * integer (>= 1e11). Mirrors docs/api.md §1 and the Go handler so ambiguous
+ * small integers or timestamp strings without an offset are rejected.
  * Returns `{ok:true, us}` or `{ok:false, missing}`.
  */
 export function parseTimeParam(value) {
@@ -51,9 +56,12 @@ export function parseTimeParam(value) {
   const s = String(value).trim();
   if (/^-?\d+$/.test(s)) {
     const ms = Number(s);
-    if (!Number.isFinite(ms) || Math.abs(ms) > 8.64e15) return { ok: false, missing: false };
+    if (!Number.isFinite(ms) || ms < MIN_EPOCH_MS || ms > MAX_EPOCH_MS) {
+      return { ok: false, missing: false };
+    }
     return { ok: true, us: ms * 1000 };
   }
+  if (!RFC3339_RE.test(s)) return { ok: false, missing: false };
   const ms = Date.parse(s);
   if (Number.isNaN(ms)) return { ok: false, missing: false };
   return { ok: true, us: ms * 1000 };
@@ -81,6 +89,59 @@ export function parseTimeRange(searchParams) {
     });
   }
   return { from_us: from.us, to_us: to.us };
+}
+
+/**
+ * Parse repeatable `service` values like the Go API: trim, ignore empty,
+ * de-duplicate and reject comma-separated values (a typo must not broaden a
+ * query). `max` caps the number of distinct values.
+ */
+export function parseServices(searchParams, max = 10) {
+  const values = searchParams.getAll('service');
+  const out = [];
+  const seen = new Set();
+  for (const raw of values) {
+    const name = raw.trim();
+    if (!name) continue;
+    if (name.includes(',')) {
+      throw badRequest(
+        'INVALID_PARAM',
+        'repeat the service parameter instead of separating names with commas',
+        { param: 'service' },
+      );
+    }
+    if (seen.has(name)) continue;
+    seen.add(name);
+    out.push(name);
+  }
+  if (out.length > max) {
+    throw badRequest('INVALID_PARAM', `at most ${max} service values are allowed`, {
+      param: 'service',
+      max,
+    });
+  }
+  return out;
+}
+
+/** Repeatable + comma-separable multi-service parameter (involved_service). */
+export function parseMultiServices(searchParams, param = 'involved_service', max = 10) {
+  const out = [];
+  const seen = new Set();
+  for (const raw of searchParams.getAll(param)) {
+    for (const part of raw.split(',')) {
+      const name = part.trim();
+      if (!name || seen.has(name)) continue;
+      seen.add(name);
+      out.push(name);
+    }
+  }
+  if (out.length > max) {
+    throw badRequest('INVALID_PARAM', `at most ${max} service values are allowed`, {
+      param,
+      max,
+    });
+  }
+  return out;
 }
 
 /** Window policy for GET /logs (api.md §2). */

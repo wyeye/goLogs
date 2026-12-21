@@ -9,6 +9,9 @@ export const LEVELS: Level[] = ['DEBUG', 'INFO', 'WARN', 'ERROR', 'FATAL'];
 
 export const DEFAULT_LOG_LIMIT = 100;
 
+/** Upper bound accepted by the API for min_duration_ms (24h in ms). */
+export const MAX_TRACE_MIN_DURATION_MS = 86_400_000;
+
 export interface LogQueryState {
   from_ms: number;
   to_ms: number;
@@ -187,7 +190,10 @@ export function parseTracesQuery(search: URLSearchParams, nowMs: number = Date.n
     ],
     name: search.get('name') || '',
     status: status === 'ERROR' || status === 'OK' || status === 'UNSET' ? status : '',
-    min_duration_ms: Number.isFinite(minDuration) && minDuration > 0 ? minDuration : 0,
+    min_duration_ms:
+      Number.isFinite(minDuration) && minDuration > 0 && minDuration <= MAX_TRACE_MIN_DURATION_MS
+        ? Math.floor(minDuration)
+        : 0,
     sort: (search.get('sort') || '') === 'duration_desc' ? 'duration_desc' : 'start_desc',
   };
 }

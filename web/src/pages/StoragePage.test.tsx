@@ -1,5 +1,6 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { t } from '../i18n';
 import { renderApp } from '../test/renderApp';
 import { stubFetch, type FetchStub } from '../test/httpMock';
 import { sharePercent } from './StoragePage';
@@ -255,5 +256,21 @@ describe('StoragePage', () => {
     expect(within(db).getByRole('alert')).toHaveTextContent(/table statistics unavailable/);
     expect(screen.getByTestId('storage-total-db')).toHaveTextContent('-');
     expect(screen.getByTestId('storage-total-store')).toHaveTextContent('8.00 GB');
+  });
+
+  it('translates storage warning codes in the partial report banner', async () => {
+    stub.restore();
+    stub = stubFetch([
+      {
+        path: '/api/v1/storage/usage',
+        body: usage({ warnings: ['catalog_unavailable', 'hot_tables_truncated'] }),
+      },
+    ]);
+    renderApp(['/storage']);
+    expect(await screen.findByTestId('storage-total')).toBeInTheDocument();
+    const banner = screen.getByText(/报告不完整|report is partial/);
+    expect(banner).toHaveTextContent(t('catalog_unavailable'));
+    expect(banner).toHaveTextContent(t('hot_tables_truncated'));
+    expect(banner).not.toHaveTextContent('catalog_unavailable');
   });
 });

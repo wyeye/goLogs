@@ -29,12 +29,15 @@ import {
   logWindowPolicy,
   matchesQuery,
   normalizeLevel,
+  parseMultiServices,
+  parseServices,
   parseTimeRange,
   shouldTruncateScan,
 } from './query.mjs';
 
 const MAX_WINDOW_SECONDS_LIST = 7 * 86400;
 const MAX_WINDOW_SECONDS_STATS = 31 * 86400;
+const MAX_WINDOW_SECONDS_OPS = 24 * 3600;
 const MAX_WINDOW_SECONDS_TRACE = 24 * 3600;
 
 const LIVE_MSGS = {
@@ -187,16 +190,21 @@ function applyAppFilter(data, sp, services, max) {
   return kept.length > 0 ? kept : [NO_SERVICE];
 }
 
+function parsePointService(sp) {
+  const service = (sp.get('service') || '').trim();
+  if (service.includes(',')) {
+    throw badRequest(
+      'INVALID_PARAM',
+      'service is a single exact match here; repeat it only on list endpoints',
+      { param: 'service' },
+    );
+  }
+  return service;
+}
+
 function parseLogFilters(data, url) {
   const sp = url.searchParams;
-  let services = sp
-    .getAll('service')
-    .flatMap((v) => v.split(','))
-    .map((s) => s.trim())
-    .filter(Boolean);
-  if (services.length > 10) {
-    throw badRequest('INVALID_PARAM', 'at most 10 service values are allowed', { max: 10 });
-  }
+  let services = parseServices(sp, 10);
   services = applyAppFilter(data, sp, services, 10);
   const levelRaw = sp.get('level_min');
   const level_min = levelRaw ? normalizeLevel(levelRaw) : 'DEBUG';
@@ -377,9 +385,9 @@ function findLog(data, id) {
  * the `service` + `ts_us` hints (api.md §3.3).
  */
 function getLog(data, id, sp) {
+  const service = parsePointService(sp);
   const rec = findLog(data, id);
   if (!isHotLevel(rec.level)) {
-    const service = sp.get('service') || '';
     const ts_us = sp.get('ts_us');
     if (!service || !ts_us) {
       throw badRequest('INVALID_PARAM', 'cold logs require the service and ts_us hint parameters', {
@@ -465,15 +473,8 @@ function liveLog(data, service, minLevel, compiled, counter) {
 }
 
 function handleStream(req, res, url, data) {
-  let services = url.searchParams
-    .getAll('service')
-    .flatMap((v) => v.split(','))
-    .map((s) => s.trim())
-    .filter(Boolean);
   // Live tail allows at most 15 services (docs/api.md §3.5).
-  if (services.length > 15) {
-    throw badRequest('INVALID_PARAM', 'at most 15 services are allowed for live tail', { max: 15 });
-  }
+  let services = parseServices(url.searchParams, 15);
   services = applyAppFilter(data, url.searchParams, services, 15);
   if (services.length === 1 && services[0] === NO_SERVICE) {
     throw badRequest('INVALID_PARAM', 'the application has no matching service to tail');
@@ -689,15 +690,10 @@ function listTraces(data, url) {
     nowUs: data.nowUs,
     withRecentGap: false,
   });
-  const parseServices = (key) =>
-    sp.getAll(key)
-      .flatMap((v) => v.split(','))
-      .map((s) => s.trim())
-      .filter(Boolean);
-  const services = applyAppFilter(data, sp, parseServices('service'), 10);
+  const services = applyAppFilter(data, sp, parseServices(sp, 10), 10);
   // `involved_service` = traces with a span from ANY of these services; it is
   // ANDed with `service` (root service) when both are given.
-  const involvedServices = parseServices('involved_service');
+  const involvedServices = parseMultiServices(sp, 'involved_service', 10);
   const name = sp.get('name') || '';
   const status = (sp.get('status') || '').toUpperCase();
   if (status && !['ERROR', 'OK', 'UNSET'].includes(status)) {
@@ -875,7 +871,12 @@ function statsOverview(data, url) {
   const step = sp.get('step') || '1h';
   if (step !== '1h') throw badRequest('INVALID_PARAM', 'only step=1h is supported');
   const win = requireWindow(data, sp, MAX_WINDOW_SECONDS_STATS, 'stats');
-  const service = sp.get('service') || '';
+  const service = (sp.get('service') || '').trim();
+  if (service.includes(',')) {
+    throw badRequest('INVALID_PARAM', 'service must be a single service name here', {
+      param: 'service',
+    });
+  }
   if (service && !data.serviceByName.has(service)) {
     throw new ApiError(404, 'NOT_FOUND', `service ${service} not found`);
   }
@@ -912,12 +913,14 @@ function deterministicHex(input, len = 32) {
 
 function listChunks(data, url) {
   const sp = url.searchParams;
-  const win = requireWindow(data, sp, MAX_WINDOW_SECONDS_STATS, 'ops');
-  const service = sp.get('service') || '';
-  if (service && !data.serviceByName.has(service)) {
-    throw new ApiError(404, 'NOT_FOUND', `service ${service} not found`);
+  const win = requireWindow(data, sp, MAX_WINDOW_SECONDS_OPS, 'ops');
+  const requested = parseServices(sp, 10);
+  for (const service of requested) {
+    if (!data.serviceByName.has(service)) {
+      throw new ApiError(404, 'NOT_FOUND', `service ${service} not found`);
+    }
   }
-  const services = service ? [service] : SERVICES;
+  const services = requested.length > 0 ? requested : SERVICES;
   const items = [];
   const startBucket = Math.floor(win.from_us / 3600e6) * 3600e6;
   for (let t = startBucket; t < win.to_us && items.length < 500; t += 3600e6) {
@@ -1125,6 +1128,15 @@ function validateRetentionPolicies(items) {
   if (violations.length) throw violationsError(violations);
 }
 
+function nextAppId(data) {
+  let max = 0;
+  for (const app of data.apps) {
+    const id = Number(app.id);
+    if (Number.isSafeInteger(id) && id > max) max = id;
+  }
+  return String(max + 1);
+}
+
 function handleAdmin(req, res, url, data, segs) {
   void url;
   const resource = segs[0];
@@ -1140,7 +1152,7 @@ function handleAdmin(req, res, url, data, segs) {
           validateAppName(data, body.name);
           validateQuota(body.quota);
           const app = {
-            id: `app-${randomBytes(3).toString('hex')}`,
+            id: nextAppId(data),
             name: body.name,
             status: body.status && APP_STATUSES.includes(body.status) ? body.status : 'ACTIVE',
             quota: {
@@ -1150,6 +1162,7 @@ function handleAdmin(req, res, url, data, segs) {
             created_us: data.nowUs,
           };
           data.apps.push(app);
+          data.appServices.set(app.id, []);
           data.samplingRules.set(app.id, []);
           json(res, 201, appView(data, app));
         });

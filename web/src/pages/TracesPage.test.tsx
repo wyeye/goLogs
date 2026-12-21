@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TraceDetail, TraceSummary } from '../api/types';
 import { t } from '../i18n';
-import { TRACE_CONTEXT_MS } from '../lib/time';
+import { TRACE_CONTEXT_MS, formatCount } from '../lib/time';
 import { renderApp } from '../test/renderApp';
 import { stubFetch, type FetchStub } from '../test/httpMock';
 
@@ -244,5 +244,55 @@ describe('TracesPage multi-service tracing', () => {
     expect(screen.queryByRole('columnheader', { name: t('Services in trace') })).not.toBeInTheDocument();
     expect(screen.queryByRole('columnheader', { name: t('Span count') })).not.toBeInTheDocument();
     expect(screen.queryByText(/含错误/)).not.toBeInTheDocument();
+  });
+
+  it('renders page warnings and the real scanned_bytes figure', async () => {
+    stub.restore();
+    stub = stubFetch([
+      { path: '/api/v1/services', body: servicesResponse },
+      {
+        path: '/api/v1/traces',
+        body: {
+          ...listResponse,
+          warnings: ['window_clamped'],
+          stats: { path: 'hot', scanned_segments: 5, scanned_bytes: 1024 * 1024, elapsed_ms: 12 },
+        },
+      },
+    ]);
+    renderApp([`/traces?from=${LIST_FROM}&to=${NOW}`]);
+    expect(await screen.findByText('POST /orders')).toBeInTheDocument();
+    expect(screen.getByText(t('Window clamped to retention'))).toBeInTheDocument();
+    expect(screen.getByText(/1\.0 MB/)).toBeInTheDocument();
+  });
+
+  it('syncs the min-duration draft from the URL and validates the maximum', async () => {
+    const user = userEvent.setup();
+    renderApp([`/traces?from=${LIST_FROM}&to=${NOW}&min_duration_ms=500`]);
+    expect(await screen.findByText('POST /orders')).toBeInTheDocument();
+
+    const input = screen.getByLabelText(t('Min duration (ms)')) as HTMLInputElement;
+    expect(input.value).toBe('500');
+    expect(input.getAttribute('max')).toBe('86400000');
+
+    const traceCalls = () => stub.calls.filter((call) => call.url.pathname === '/api/v1/traces');
+    const before = traceCalls().length;
+    await user.clear(input);
+    await user.type(input, '90000000');
+    await user.click(screen.getByRole('button', { name: t('Search') }));
+    expect(
+      await screen.findByText(
+        t('Min duration must be between 0 and {max} ms', {
+          max: formatCount(86_400_000),
+        }),
+      ),
+    ).toBeInTheDocument();
+    expect(traceCalls().length).toBe(before);
+
+    await user.clear(input);
+    await user.type(input, '900');
+    await user.click(screen.getByRole('button', { name: t('Search') }));
+    await waitFor(() =>
+      expect(traceCalls().at(-1)?.url.searchParams.get('min_duration_ms')).toBe('900'),
+    );
   });
 });
