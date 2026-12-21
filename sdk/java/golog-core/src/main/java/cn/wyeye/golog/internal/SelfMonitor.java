@@ -14,6 +14,7 @@ final class SelfMonitor implements Runnable {
     private final Pipeline pipeline;
     private long lastReportNanos;
     private long lastDropped = -1L;
+    private long lastInternalErrors = -1L;
     private String lastError = "";
 
     SelfMonitor(Pipeline pipeline) {
@@ -49,17 +50,21 @@ final class SelfMonitor implements Runnable {
         }
         Stats s = pipeline.stats();
         long dropped = s.droppedTotal();
-        boolean changed = lastDropped < 0 || dropped > lastDropped || !s.lastError().equals(lastError);
+        boolean changed = lastDropped < 0 || dropped > lastDropped
+                || s.internalErrors() > lastInternalErrors
+                || !s.lastError().equals(lastError);
         if (!changed && !force) {
             return false;
         }
         lastDropped = dropped;
+        lastInternalErrors = s.internalErrors();
         lastError = s.lastError();
         lastReportNanos = now;
         System.err.println("golog: self-monitor enqueued=" + s.enqueued()
                 + " dropped_queue=" + s.droppedQueue()
                 + " dropped_retry=" + s.droppedRetry()
                 + " dropped_rejected=" + s.droppedRejected()
+                + " internal_errors=" + s.internalErrors()
                 + " sent_batches=" + s.sentBatches()
                 + " sent_records=" + s.sentRecords()
                 + " retry_count=" + s.retries()

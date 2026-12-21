@@ -124,6 +124,7 @@ class GologWSGIMiddleware:
         token = None
         try:
             span = start_server_span(client, _headers(environ), method, route, target)
+            span.set_attribute("http.route", route)
             token = attach(span.context())
         except Exception:  # pragma: no cover - adapters must never break requests
             span = None

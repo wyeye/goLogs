@@ -724,6 +724,9 @@ public final class GologConfig {
             }
             if (service == null || service.isEmpty()) {
                 problems.add("service is required");
+            } else if (".".equals(service) || "..".equals(service)) {
+                problems.add("invalid service \"" + service
+                        + "\": must not be \".\" or \"..\"");
             } else if (service.length() > 128 || !service.matches("[A-Za-z0-9._-]+")) {
                 problems.add("invalid service \"" + service
                         + "\": want 1..128 chars of [A-Za-z0-9._-]");

@@ -87,6 +87,8 @@ class GologFlask:
             span = start_server_span(
                 client, request.headers, request.method, route, target
             )
+            if route and route != "<unmatched>":
+                span.set_attribute("http.route", route)
             # Make the span current for the whole request so log records written
             # in the view (and any thread that copies the context) carry its
             # trace/span ids. The token is reset in ``teardown_request``.

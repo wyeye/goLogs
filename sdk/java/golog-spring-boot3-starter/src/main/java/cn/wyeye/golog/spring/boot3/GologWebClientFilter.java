@@ -89,6 +89,7 @@ public final class GologWebClientFilter implements ExchangeFilterFunction {
             }
             span.setAttribute("http.method", method);
             span.setAttribute("http.host", host);
+            span.setAttribute("http.target", Peer.target(request.url()));
             annotatePeer(span, request.url());
             return next.exchange(outbound)
                     .doOnNext(response -> {

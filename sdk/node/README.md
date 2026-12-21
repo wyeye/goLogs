@@ -35,15 +35,18 @@ the installed package name: `@wyeye/golog-sdk` here.
 Zero-auth alternatives:
 
 ```bash
-# tarball attached to the sdk/node/v0.1.0 release (unscoped name: imports stay 'golog-sdk')
-npm i https://github.com/wyeye/goLogs/releases/download/sdk/node/v0.1.0/golog-sdk-0.1.0.tgz
+# tarball attached to the sdk/node/v0.1.0 release (package name: @wyeye/golog-sdk)
+npm i https://github.com/wyeye/goLogs/releases/download/sdk/node/v0.1.0/wyeye-golog-sdk-0.1.0.tgz
 # from a source checkout
 cd sdk/node && npm ci && npm run build && npm pack      # -> wyeye-golog-sdk-0.1.0.tgz
 npm install /path/to/wyeye-golog-sdk-0.1.0.tgz
 ```
 
-Publishing to public npmjs is planned; the core has zero runtime dependencies,
-adapters are imported from `@wyeye/golog-sdk/pino`, `/fastify`, `/http`, `/fetch`.
+The tarball keeps the `@wyeye/golog-sdk` package name, so imports stay
+`@wyeye/golog-sdk` (and `@wyeye/golog-sdk/pino`, `/fastify`, `/http`, `/fetch`)
+regardless of whether it came from GitHub Packages, npmjs or a local `npm pack`.
+The optional npmjs publish uses the same package name when `NPM_TOKEN` is
+configured. The core has zero runtime dependencies.
 
 ## Quick start
 
@@ -170,7 +173,7 @@ Durations are **milliseconds** in options; env values accept `500ms`, `1s`, `2m`
 |---|---|---|---|
 | `endpoint` | `GOLOG_ENDPOINT` | required | Collector base URL (a sub-path such as `https://host/gologs` is fine) |
 | `apiKey` | `GOLOG_API_KEY` | required | write key (`gl_<env>_<random>`) |
-| `service` | `GOLOG_SERVICE` | required | service name (`[A-Za-z0-9._-]{1,128}`) |
+| `service` | `GOLOG_SERVICE` | required | service name (`[A-Za-z0-9._-]{1,128}`, not `.` or `..`) |
 | `instance` | `GOLOG_INSTANCE` | `<hostname>-<pid>` | instance name |
 | `env` / `version` | `GOLOG_ENV` / `GOLOG_VERSION` | empty | deployment labels |
 | `minLevel` | `GOLOG_MIN_LEVEL` | `INFO` | drop records below this level |
@@ -180,7 +183,7 @@ Durations are **milliseconds** in options; env values accept `500ms`, `1s`, `2m`
 | `queueSize` | `GOLOG_QUEUE_SIZE` | `10000` | queue capacity (+10% reserve for WARN+) |
 | `compress` | `GOLOG_COMPRESS` | `gzip` | `gzip` / `none` |
 | `timeoutMs` | `GOLOG_TIMEOUT` | `5000` | per-request HTTP timeout |
-| `maxRetries` | `GOLOG_MAX_RETRIES` | `5` | retries per batch |
+| `maxRetries` | `GOLOG_MAX_RETRIES` | `5` | retries per batch (`0` disables retries) |
 | `maxRetryAgeMs` | `GOLOG_MAX_RETRY_AGE` | `120000` | give up on a batch older than this |
 | `traceSampleRatio` | `GOLOG_TRACE_SAMPLE_RATIO` | `1` | head sampling ratio (recommend `0.1` in production) |
 | `alwaysReportErrorSpans` | `GOLOG_ALWAYS_REPORT_ERROR_SPANS` | `true` | report failed spans even when unsampled |

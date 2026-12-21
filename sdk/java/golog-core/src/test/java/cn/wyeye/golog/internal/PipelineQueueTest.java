@@ -39,7 +39,7 @@ class PipelineQueueTest {
                     Thread.currentThread().interrupt();
                 }
             }
-            return PostResult.ok(202, Math.max(1, 1));
+            return PostResult.ok(202, 0);
         }
     }
 
@@ -128,8 +128,13 @@ class PipelineQueueTest {
         transport.release.countDown();
         assertTrue(pipeline.flush(3000));
 
-        // The first record accepted after the drops carries fields.dropped.
-        pipeline.log(LogEvent.of(Level.INFO, "after-drops"));
+        // INFO must not consume the marker; the next WARN+ record carries it.
+        pipeline.log(LogEvent.of(Level.INFO, "after-drops-info"));
+        LogEvent.Builder full = LogEvent.builder().level(Level.WARN).message("after-drops-warn");
+        for (int i = 0; i < 80; i++) {
+            full.field("k" + i, Integer.valueOf(i));
+        }
+        pipeline.log(full.build());
         assertTrue(pipeline.flush(3000));
 
         boolean found = false;
@@ -144,14 +149,104 @@ class PipelineQueueTest {
                     if (!(o instanceof Map)) {
                         continue;
                     }
-                    Object fields = ((Map<?, ?>) o).get("fields");
-                    if (fields instanceof Map && ((Map<?, ?>) fields).containsKey("dropped")) {
-                        assertEquals(dropped, ((Number) ((Map<?, ?>) fields).get("dropped")).longValue());
+                    Map<?, ?> rec = (Map<?, ?>) o;
+                    Object fields = rec.get("fields");
+                    boolean hasDropped = fields instanceof Map && ((Map<?, ?>) fields).containsKey("dropped");
+                    if ("after-drops-info".equals(rec.get("msg"))) {
+                        assertTrue(!hasDropped, "INFO must not consume fields.dropped");
+                    }
+                    if ("after-drops-warn".equals(rec.get("msg"))) {
+                        assertTrue(hasDropped, "WARN must carry fields.dropped");
+                        assertEquals(dropped,
+                                ((Number) ((Map<?, ?>) fields).get("dropped")).longValue());
+                        assertTrue(((Map<?, ?>) fields).size() <= cn.wyeye.golog.Limits.MAX_FIELDS_KEYS,
+                                "fields limit exceeded: " + ((Map<?, ?>) fields).size());
                         found = true;
                     }
                 }
             }
         }
-        assertTrue(found, "a record must carry fields.dropped");
+        assertTrue(found, "a WARN record must carry fields.dropped");
+    }
+
+    private static long droppedInWarn(List<byte[]> bodies, String msg) {
+        long found = -1L;
+        synchronized (bodies) {
+            for (byte[] body : bodies) {
+                Map<String, Object> json = Json.parseObject(new String(body, Encoder.UTF_8));
+                Object records = json.get("logs");
+                if (!(records instanceof List)) {
+                    continue;
+                }
+                for (Object o : (List<?>) records) {
+                    if (!(o instanceof Map)) {
+                        continue;
+                    }
+                    Map<?, ?> rec = (Map<?, ?>) o;
+                    if (!msg.equals(rec.get("msg"))) {
+                        continue;
+                    }
+                    Object fields = rec.get("fields");
+                    if (fields instanceof Map && ((Map<?, ?>) fields).get("dropped") instanceof Number) {
+                        found = ((Number) ((Map<?, ?>) fields).get("dropped")).longValue();
+                    }
+                }
+            }
+        }
+        return found;
+    }
+
+    @Test
+    void rejectedAndRetryDropsAlsoFeedTheMarker() {
+        final List<byte[]> bodies = Collections.synchronizedList(new ArrayList<byte[]>());
+        Tuning.transportFactory = new Tuning.TransportFactory() {
+            @Override
+            public Transport create(GologConfig config, Resource resource) {
+                return new Transport() {
+                    @Override
+                    public PostResult post(EntryKind kind, String batchId, byte[] body) {
+                        bodies.add(body);
+                        return PostResult.httpError(400, 0L, "bad");
+                    }
+                };
+            }
+        };
+        pipeline = Pipeline.start(GologConfig.builder()
+                .endpoint("http://127.0.0.1:1").apiKey("k").service("svc").instance("i").host("h")
+                .batchMaxRecords(1).flushIntervalMillis(5L)
+                .maxRetries(0).maxRetryAgeMillis(60_000L).build());
+        pipeline.log(LogEvent.of(Level.INFO, "rejected"));
+        assertTrue(pipeline.flush(3000));
+        long rejected = pipeline.stats().droppedRejected();
+        assertTrue(rejected >= 1, "expected a rejected drop: " + pipeline.stats());
+        pipeline.log(LogEvent.of(Level.WARN, "after-rejected"));
+        assertTrue(pipeline.flush(3000));
+        assertEquals(rejected, droppedInWarn(bodies, "after-rejected"));
+
+        pipeline.close(1000);
+        bodies.clear();
+        Tuning.transportFactory = new Tuning.TransportFactory() {
+            @Override
+            public Transport create(GologConfig config, Resource resource) {
+                return new Transport() {
+                    @Override
+                    public PostResult post(EntryKind kind, String batchId, byte[] body) {
+                        bodies.add(body);
+                        return PostResult.httpError(503, 0L, "down");
+                    }
+                };
+            }
+        };
+        pipeline = Pipeline.start(GologConfig.builder()
+                .endpoint("http://127.0.0.1:1").apiKey("k").service("svc").instance("i").host("h")
+                .batchMaxRecords(1).flushIntervalMillis(5L)
+                .maxRetries(0).maxRetryAgeMillis(60_000L).build());
+        pipeline.log(LogEvent.of(Level.INFO, "retry-dropped"));
+        assertTrue(pipeline.flush(3000));
+        long retry = pipeline.stats().droppedRetry();
+        assertTrue(retry >= 1, "expected a retry drop: " + pipeline.stats());
+        pipeline.log(LogEvent.of(Level.WARN, "after-retry"));
+        assertTrue(pipeline.flush(3000));
+        assertEquals(retry, droppedInWarn(bodies, "after-retry"));
     }
 }

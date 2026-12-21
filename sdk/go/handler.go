@@ -36,8 +36,18 @@ func (h *handler) Enabled(_ context.Context, level slog.Level) bool {
 // error or MarshalJSON implementation) is swallowed here instead of escaping
 // into the application (docs/sdk-design.md §1).
 func (h *handler) Handle(ctx context.Context, r slog.Record) error {
-	defer func() { _ = recover() }()
 	c := h.c
+	var droppedMarker uint64
+	defer func() {
+		if recover() != nil {
+			if c != nil {
+				c.noteInternalError()
+				if droppedMarker > 0 {
+					c.restoreDroppedMarker(droppedMarker)
+				}
+			}
+		}
+	}()
 	if c == nil || !c.accepting() || r.Level < c.minLevel {
 		return nil
 	}
@@ -69,11 +79,40 @@ func (h *handler) Handle(ctx context.Context, r slog.Record) error {
 		return true
 	})
 	fs, rec.err = splitErrorFields(fs, r.Level, r.PC)
+	if r.Level >= slog.LevelWarn {
+		if dropped := c.takeDroppedMarker(); dropped > 0 {
+			droppedMarker = dropped
+			fs = prependDroppedField(fs, dropped)
+		}
+	}
 	rec.fields = finalizeFields(fs, c.maskKeys)
-	c.submitLog(&rec, r.Level)
+	queued := c.submitLog(&rec, r.Level)
+	if droppedMarker > 0 {
+		if queued {
+			droppedMarker = 0
+		} else {
+			c.restoreDroppedMarker(droppedMarker)
+			droppedMarker = 0
+		}
+	}
 	sc.fields = base[:0]
 	scratchPool.Put(sc)
 	return nil
+}
+
+// prependDroppedField puts fields.dropped before user fields so the 64-field
+// limit never discards the marker. A user supplied "dropped" field is skipped
+// while a marker is attached.
+func prependDroppedField(fs []field, dropped uint64) []field {
+	out := make([]field, 0, len(fs)+1)
+	out = append(out, field{key: "dropped", val: dropped})
+	for _, f := range fs {
+		if f.key == "dropped" {
+			continue
+		}
+		out = append(out, f)
+	}
+	return out
 }
 
 // WithAttrs implements slog.Handler. Attributes are resolved once, so the
@@ -87,6 +126,9 @@ func (h *handler) WithAttrs(attrs []slog.Attr) (h2 slog.Handler) {
 	defer func() {
 		if recover() != nil {
 			h2 = h
+			if h.c != nil {
+				h.c.noteInternalError()
+			}
 		}
 	}()
 	h3 := &handler{c: h.c, prefix: h.prefix}

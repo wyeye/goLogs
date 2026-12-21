@@ -73,6 +73,8 @@ type Client struct {
 	sentBatches     atomic.Uint64
 	sentRecords     atomic.Uint64
 	retries         atomic.Uint64
+	internalErrors  atomic.Uint64
+	pendingDropped  atomic.Uint64
 
 	// Sender-goroutine-only state.
 	pending      []*batch
@@ -209,6 +211,9 @@ type Stats struct {
 	Retries uint64
 	// Queued is the number of records currently waiting in the queue.
 	Queued int
+	// InternalErrors counts SDK internal failures (for example a panicking
+	// user value swallowed by the handler or span methods).
+	InternalErrors uint64
 	// LastError is the most recent transport error, or "".
 	LastError string
 }
@@ -226,6 +231,7 @@ func (c *Client) Stats() Stats {
 		SentBatches:     c.sentBatches.Load(),
 		SentRecords:     c.sentRecords.Load(),
 		Retries:         c.retries.Load(),
+		InternalErrors:  c.internalErrors.Load(),
 		Queued:          c.logQ.length() + c.spanQ.length(),
 	}
 	if e := c.lastErr.Load(); e != nil {
@@ -241,9 +247,9 @@ func (c *Client) setLastError(format string, args ...any) {
 }
 
 // submitRecord encodes one record and offers it to the queue.
-func (c *Client) submitRecord(kind entryKind, level slog.Level, encode func(dst []byte) []byte) {
+func (c *Client) submitRecord(kind entryKind, level slog.Level, encode func(dst []byte) []byte) bool {
 	if c == nil || !c.accepting() {
-		return
+		return false
 	}
 	bufp := encodeBufPool.Get().(*[]byte)
 	b := encode((*bufp)[:0])
@@ -251,14 +257,65 @@ func (c *Client) submitRecord(kind entryKind, level slog.Level, encode func(dst 
 	copy(data, b)
 	*bufp = b
 	encodeBufPool.Put(bufp)
-	c.offer(entry{kind: kind, level: level, data: data})
+	return c.offer(entry{kind: kind, level: level, data: data})
 }
 
-func (c *Client) submitLog(r *logRecord, level slog.Level) {
+func (c *Client) submitLog(r *logRecord, level slog.Level) bool {
 	if c == nil || !c.accepting() {
+		return false
+	}
+	return c.submitRecord(entryLog, level, func(dst []byte) []byte { return encodeLog(dst, r) })
+}
+
+// noteDroppedQueue/Retry/Rejected keep the per-category counters and the
+// cross-goroutine pending marker (fields.dropped) in sync.
+func (c *Client) noteDroppedQueue(n uint64) {
+	if c == nil || n == 0 {
 		return
 	}
-	c.submitRecord(entryLog, level, func(dst []byte) []byte { return encodeLog(dst, r) })
+	c.droppedQueue.Add(n)
+	c.pendingDropped.Add(n)
+}
+
+func (c *Client) noteDroppedRetry(n uint64) {
+	if c == nil || n == 0 {
+		return
+	}
+	c.droppedRetry.Add(n)
+	c.pendingDropped.Add(n)
+}
+
+func (c *Client) noteDroppedRejected(n uint64) {
+	if c == nil || n == 0 {
+		return
+	}
+	c.droppedRejected.Add(n)
+	c.pendingDropped.Add(n)
+}
+
+// takeDroppedMarker atomically consumes the pending drop count attached to
+// the next WARN+ record.
+func (c *Client) takeDroppedMarker() uint64 {
+	if c == nil {
+		return 0
+	}
+	return c.pendingDropped.Swap(0)
+}
+
+// restoreDroppedMarker returns a consumed marker when the WARN+ record could
+// not be queued, so the next WARN+ record still reports those drops.
+func (c *Client) restoreDroppedMarker(n uint64) {
+	if c == nil || n == 0 {
+		return
+	}
+	c.pendingDropped.Add(n)
+}
+
+// noteInternalError counts swallowed SDK internal failures.
+func (c *Client) noteInternalError() {
+	if c != nil {
+		c.internalErrors.Add(1)
+	}
 }
 
 // offer pushes an encoded entry without blocking.
@@ -272,7 +329,7 @@ func (c *Client) offer(e entry) bool {
 	}
 	allowReserve := e.level >= slog.LevelWarn
 	if !q.push(e, allowReserve) {
-		c.droppedQueue.Add(1)
+		c.noteDroppedQueue(1)
 		return false
 	}
 	c.enqueued.Add(1)
@@ -413,9 +470,9 @@ func (c *Client) runMonitor() {
 			s := c.Stats()
 			dropped := s.DroppedQueue + s.DroppedRetry + s.DroppedRejected
 			changed := !haveLast || dropped > last.DroppedQueue+last.DroppedRetry+last.DroppedRejected ||
-				s.LastError != last.LastError
+				s.InternalErrors > last.InternalErrors || s.LastError != last.LastError
 			last, haveLast = s, true
-			if !changed || dropped == 0 && s.LastError == "" {
+			if !changed || dropped == 0 && s.InternalErrors == 0 && s.LastError == "" {
 				continue
 			}
 			c.cfg.Logger.Warn("golog: self-monitor",
@@ -423,6 +480,7 @@ func (c *Client) runMonitor() {
 				"dropped_queue", s.DroppedQueue,
 				"dropped_retry", s.DroppedRetry,
 				"dropped_rejected", s.DroppedRejected,
+				"internal_errors", s.InternalErrors,
 				"sent_batches", s.SentBatches,
 				"sent_records", s.SentRecords,
 				"retries", s.Retries,

@@ -191,6 +191,25 @@ func TestRateLimitHonoursRetryAfter(t *testing.T) {
 	}
 }
 
+func TestDisableRetriesDropsAfterFirstFailure(t *testing.T) {
+	fc := newFakeCollector(t)
+	fc.respondWith(func(_ int, _ capturedRequest, w http.ResponseWriter) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	})
+	c := newTestClient(t, fc, func(cfg *Config) { cfg.DisableRetries = true })
+	logOnce(c, slog.LevelError, "no retries")
+	waitFor(t, 2*time.Second, "dropped without retry", func() bool {
+		return c.Stats().DroppedRetry == 1
+	})
+	if got := fc.count(); got != 1 {
+		t.Fatalf("attempts = %d, want 1 (retries disabled)", got)
+	}
+	stats := c.Stats()
+	if stats.Retries != 0 {
+		t.Fatalf("Retries = %d, want 0", stats.Retries)
+	}
+}
+
 func TestUnauthorizedDropsAndPauses(t *testing.T) {
 	fc := newFakeCollector(t)
 	fc.respondWith(func(_ int, _ capturedRequest, w http.ResponseWriter) {

@@ -85,6 +85,7 @@ class GologASGIMiddleware:
                 route = scope.get("route")
                 template = getattr(route, "path", None)
                 if template:
+                    span.set_attribute("http.route", template)
                     span.update_name(server_span_name(method, template))
             except Exception:  # pragma: no cover - defensive
                 pass

@@ -197,6 +197,42 @@ func (s *slowStatusTransport) count() int {
 	return s.calls
 }
 
+// A normal Flush during an outage must attempt each pending batch exactly
+// once; the forced round uses a snapshot so retries scheduled inside the round
+// are not dispatched again until the next round.
+func TestFlushForcedRoundAttemptsEachPendingBatchOnce(t *testing.T) {
+	h := testHooks()
+	h.backoffBase = time.Hour
+	h.maxBackoff = time.Hour
+	h.maxRetryAfter = time.Hour
+	h.authPause = time.Hour
+	rt := &slowStatusTransport{delay: 0, status: http.StatusServiceUnavailable}
+	cfg := basicConfig("http://collector.invalid")
+	cfg.BatchMaxRecords = 1
+	cfg.FlushInterval = time.Hour
+	cfg.MaxRetries = 10
+	cfg.MaxRetryAge = 24 * time.Hour
+	cfg.HTTPClient = &http.Client{Transport: rt}
+	c := newClientWithHooks(t, cfg, h)
+
+	for i := 0; i < 4; i++ {
+		logOnce(c, slog.LevelInfo, fmt.Sprintf("pending %d", i))
+	}
+	waitFor(t, 5*time.Second, "initial attempts", func() bool { return rt.count() == 4 })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := c.Flush(ctx); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	if got := rt.count(); got != 8 {
+		t.Fatalf("attempts after Flush = %d, want 8 (each pending batch once)", got)
+	}
+	if stats := c.Stats(); stats.DroppedRetry != 0 {
+		t.Fatalf("Flush burned the retry budget: %+v", stats)
+	}
+}
+
 // N-02: a Flush that times out must withdraw its drain. Otherwise the sender
 // keeps force-dispatching every pending retry on every loop iteration and burns
 // the whole retry budget within milliseconds during an outage. The frozen clock

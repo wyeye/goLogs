@@ -46,6 +46,12 @@ class GologOutboundClientTest {
         String ping();
     }
 
+    /** Feign API with a query string to verify http.target is path-only. */
+    interface QueryPingApi {
+        @RequestLine("GET /ping?token=SECRET")
+        String ping();
+    }
+
     @BeforeEach
     void setUp() throws Exception {
         collector = new FakeCollector();
@@ -122,6 +128,8 @@ class GologOutboundClientTest {
         assertEquals("127.0.0.1", attrs.get("net.peer.name"),
                 "net.peer.name must be host-only (no userinfo/port/query)");
         assertEquals(Long.valueOf(server.port()), attrs.get("net.peer.port"));
+        assertEquals("/ping", attrs.get("http.target"),
+                "http.target must be the path only (no query/userinfo)");
         assertFalse(String.valueOf(attrs.get("net.peer.name")).contains("SECRET"));
         assertFalse(String.valueOf(attrs.get("net.peer.name")).contains("pw"));
     }
@@ -182,6 +190,7 @@ class GologOutboundClientTest {
         Map<String, Object> attrs = BootTestSupport.attrs(clientSpan());
         assertEquals("127.0.0.1", attrs.get("net.peer.name"));
         assertEquals(Long.valueOf(server.port()), attrs.get("net.peer.port"));
+        assertEquals("/ping", attrs.get("http.target"));
     }
 
     @Test
@@ -195,6 +204,7 @@ class GologOutboundClientTest {
         assertEquals("pricing-api", attrs.get("peer.service"));
         assertEquals("127.0.0.1", attrs.get("net.peer.name"));
         assertEquals(Long.valueOf(server.port()), attrs.get("net.peer.port"));
+        assertEquals("/ping", attrs.get("http.target"));
     }
 
     @Test
@@ -224,6 +234,23 @@ class GologOutboundClientTest {
         Map<String, Object> attrs = BootTestSupport.attrs(clientSpan());
         assertEquals("127.0.0.1", attrs.get("net.peer.name"));
         assertEquals(Long.valueOf(server.port()), attrs.get("net.peer.port"));
+        assertEquals("/ping", attrs.get("http.target"));
+    }
+
+    @Test
+    void feignTargetDropsQueryAndUserinfo() {
+        QueryPingApi api = Feign.builder()
+                .client(new feign.Client.Default(null, null))
+                .addCapability(new GologFeignCapability(client))
+                .target(QueryPingApi.class, "http://user:pw@" + serverHostPort());
+        assertEquals("ok", api.ping());
+        RecordingHttpServer.Record record = server.awaitRequest(3000L);
+        assertEquals("/ping", record.path);
+        Map<String, Object> attrs = BootTestSupport.attrs(clientSpan());
+        assertEquals("/ping", attrs.get("http.target"));
+        assertEquals("127.0.0.1", attrs.get("net.peer.name"));
+        assertFalse(String.valueOf(attrs.get("http.target")).contains("SECRET"));
+        assertFalse(String.valueOf(attrs.get("http.target")).contains("user"));
     }
 
     @Test

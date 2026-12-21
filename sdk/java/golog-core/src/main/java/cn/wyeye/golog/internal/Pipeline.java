@@ -120,11 +120,38 @@ public final class Pipeline implements SpanSink {
     /** Counts everything still queued as dropped (used when Close runs out of time). */
     void abandonQueued() {
         while (logQueue.poll() != null) {
-            counters.droppedRetry.incrementAndGet();
+            noteDroppedRetry(1L);
         }
         while (spanQueue.poll() != null) {
-            counters.droppedRetry.incrementAndGet();
+            noteDroppedRetry(1L);
         }
+    }
+
+    /** Records queue-full drops and queues them for the next WARN+ marker. */
+    void noteDroppedQueue(long count) {
+        if (count <= 0L) {
+            return;
+        }
+        counters.droppedQueue.addAndGet(count);
+        counters.pendingDropReport.addAndGet(count);
+    }
+
+    /** Records retry/budget/shutdown drops and the WARN+ marker. */
+    void noteDroppedRetry(long count) {
+        if (count <= 0L) {
+            return;
+        }
+        counters.droppedRetry.addAndGet(count);
+        counters.pendingDropReport.addAndGet(count);
+    }
+
+    /** Records rejected/4xx drops and the WARN+ marker. */
+    void noteDroppedRejected(long count) {
+        if (count <= 0L) {
+            return;
+        }
+        counters.droppedRejected.addAndGet(count);
+        counters.pendingDropReport.addAndGet(count);
     }
 
     /** Records the most recent transport error. */
@@ -151,19 +178,23 @@ public final class Pipeline implements SpanSink {
         if (!level.isAtLeast(config.minLevel())) {
             return false;
         }
-        long pendingDrops = counters.pendingDropReport.getAndSet(0L);
+        long pendingDrops = 0L;
+        if (level.isWarnOrAbove()) {
+            pendingDrops = counters.pendingDropReport.getAndSet(0L);
+        }
+        Long dropped = pendingDrops > 0L ? Long.valueOf(pendingDrops) : null;
         try {
-            WireLog wire = toWire(event, level, pendingDrops > 0 ? Long.valueOf(pendingDrops) : null);
+            WireLog wire = toWire(event, level, dropped);
             byte[] data = Encoder.encodeLog(wire);
             boolean accepted = offer(EntryKind.LOG, level, data);
-            if (!accepted && pendingDrops > 0) {
+            if (!accepted && dropped != null) {
                 counters.pendingDropReport.addAndGet(pendingDrops);
             }
             return accepted;
         } catch (Throwable t) {
             counters.internalErrors.incrementAndGet();
             setLastError("log event dropped: " + t);
-            if (pendingDrops > 0) {
+            if (dropped != null) {
                 counters.pendingDropReport.addAndGet(pendingDrops);
             }
             return false;
@@ -190,11 +221,19 @@ public final class Pipeline implements SpanSink {
         w.thread = e.thread();
         w.caller = e.caller();
         Map<String, Object> raw = new LinkedHashMap<String, Object>();
-        if (!e.fields().isEmpty()) {
-            raw.putAll(e.fields());
-        }
+        // The drop marker is inserted before user fields so the 64-field limit
+        // can never squeeze it out; a user "dropped" field is not allowed to
+        // replace the SDK marker.
         if (dropped != null) {
             raw.put("dropped", dropped);
+        }
+        if (!e.fields().isEmpty()) {
+            for (Map.Entry<String, Object> entry : e.fields().entrySet()) {
+                if (dropped != null && "dropped".equals(entry.getKey())) {
+                    continue;
+                }
+                raw.put(entry.getKey(), entry.getValue());
+            }
         }
         w.fields = Fields.build(raw, config.maskKeys());
         w.error = e.error() == null || e.error().isEmpty() ? null : e.error();
@@ -216,8 +255,7 @@ public final class Pipeline implements SpanSink {
         RecordQueue queue = kind == EntryKind.SPAN ? spanQueue : logQueue;
         boolean allowReserve = level != null && level.isWarnOrAbove();
         if (!queue.offer(new Entry(kind, level, data), allowReserve)) {
-            counters.droppedQueue.incrementAndGet();
-            counters.pendingDropReport.incrementAndGet();
+            noteDroppedQueue(1L);
             return false;
         }
         counters.enqueued.incrementAndGet();
@@ -358,7 +396,8 @@ public final class Pipeline implements SpanSink {
                 counters.sentRecords.get(),
                 counters.retries.get(),
                 logQueue.size() + spanQueue.size(),
-                lastError);
+                lastError,
+                counters.internalErrors.get());
     }
 
     /** SDK counters; all fields are atomic. */

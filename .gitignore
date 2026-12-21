@@ -19,6 +19,7 @@ __pycache__/
 .venv/
 .pytest_cache/
 *.egg-info/
+sdk/python/build/
 # editors / local
 .idea/
 .vscode/

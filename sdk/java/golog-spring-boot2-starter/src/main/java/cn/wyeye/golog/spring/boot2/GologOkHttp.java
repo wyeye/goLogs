@@ -103,6 +103,7 @@ public class GologOkHttp implements Interceptor {
             }
             span.setAttribute("http.method", method);
             span.setAttribute("http.host", host);
+            span.setAttribute("http.target", Peer.target(request.url() == null ? null : request.url().uri()));
             annotatePeer(span, request.url() == null ? null : request.url().uri());
             Request.Builder builder = request.newBuilder();
             try {

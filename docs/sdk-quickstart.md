@@ -36,7 +36,7 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/
 | Go | `go get github.com/wyeye/goLogs/sdk/go@v0.1.0`（Gin 适配：`github.com/wyeye/goLogs/sdk/go/middleware/gin@v0.1.0`） | `go get github.com/wyeye/goLogs/sdk/go@<commit>` 或本地 `replace` |
 | Java | Maven Central：`io.github.wyeye:*:0.1.0`（单 jar 下载见 GitHub Releases） | 在 `sdk/java` 执行 `mvn -B install`（JDK 17）装入本地仓库 |
 | Python | PyPI：`pip install golog-sdk`（可选 extras：`[flask]`/`[django]`/`[fastapi]`/`[requests]`/`[httpx]`/`[aiohttp]`） | `pip install ./sdk/python` |
-| Node.js | GitHub Packages：`npm i @wyeye/golog-sdk`（`.npmrc` 需 `@wyeye:registry=https://npm.pkg.github.com` 与带 `read:packages` 权限的 `//npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}`，公开包同样需要 Token；核心零依赖，pino/Fastify/Express/fetch 适配用子路径导入。免登录可选 `sdk/node/v0.1.0` Release 的 tarball） | `cd sdk/node && npm ci && npm run build && npm pack`，再 `npm install <生成的 .tgz>` |
+| Node.js | GitHub Packages：`npm i @wyeye/golog-sdk`（`.npmrc` 需 `@wyeye:registry=https://npm.pkg.github.com` 与带 `read:packages` 权限的 `//npm.pkg.github.com/:_authToken=${GITHUB_TOKEN}`，公开包同样需要 Token；核心零依赖，pino/Fastify/Express/fetch 适配用子路径导入。免登录可选 `sdk/node/v0.1.0` Release 的 `wyeye-golog-sdk-0.1.0.tgz`，包名与导入路径仍为 `@wyeye/golog-sdk`） | `cd sdk/node && npm ci && npm run build && npm pack`，再 `npm install <生成的 wyeye-golog-sdk-0.1.0.tgz>` |
 
 ### Go（Go ≥ 1.23）
 
@@ -269,7 +269,7 @@ MIDDLEWARE = ["golog.contrib.django.GologMiddleware", ...]
 ### Node.js（20+）
 
 ```ts
-import * as golog from '@wyeye/golog-sdk';       // 装 v0.1.0 tarball 时为 'golog-sdk'
+import * as golog from '@wyeye/golog-sdk';
 
 golog.init();                                   // 读 GOLOG_*
 golog.defaultClient()!.warn('hello goLogs');    // WARN+ 秒级可查，用于验证接通
@@ -340,13 +340,13 @@ await app.register(gologFastify, { ignorePaths: ['/health'] });
 | 项 | 已测试 | 未测试 |
 |---|---|---|
 | Go | 1.23+（模块 `go 1.23`） | < 1.23 不再支持 |
-| Java 运行时 | JDK 8 / 17（核心与 Boot 2 模块 JDK 8+，Boot 3 模块 JDK 17+） | — |
+| Java 运行时 | JDK 8 / 17（核心与 Boot 2 模块 JDK 8+，Boot 3 模块 JDK 17+）；CI：JDK 17 `verify` + JDK 8 模块测试 | JDK 11 / 21 |
 | Spring Boot 2 starter | **2.7.18** | 2.4–2.6 |
 | Spring Boot 3 starter | **3.2.5** | 3.0 / 3.1 / 3.3+ |
 | logback | 1.2.13、1.4.14 | 其余 1.2–1.4 小版本 |
 | log4j2 | 2.21.1 | 2.17.2+ 为声明下限 |
 | log4j 1.x | 1.2.11、1.2.17（单测）；1.2.16（真实 jar 手测） | 1.2.12–1.2.15 未测（API 相同） |
-| Python | 声明支持 3.8+ | — |
-| Node.js | Node 24（本地实测，含对真实服务端的端到端）；pino 9、Fastify 5 | Node 20 / 22（仅在 CI 矩阵里配置，尚未跑过）；Node 18；Fastify 4、pino 8 |
+| Python | CI 矩阵：**3.10 / 3.12 / 3.13**；声明支持 3.8+ | 3.8 / 3.9 / 3.11 / 3.14 |
+| Node.js | CI 矩阵：**Node 20 / 22 / 24**；Node 24 本地实测（含对真实服务端的端到端）；pino 9、Fastify 5 | Node 18；Fastify 4、pino 8 |
 
 “未测试”表示没有跑过测试，不代表一定不可用；业务方使用这些版本请先在测试环境验证，并把结果反馈给平台侧补充矩阵。

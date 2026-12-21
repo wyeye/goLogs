@@ -101,6 +101,7 @@ def test_sync_middleware_creates_server_span(django_setup):
     assert span["attrs"] == {
         "http.method": "GET",
         "http.target": "/items/1/",
+        "http.route": "/items/<int:item_id>/",
         "http.status_code": 200,
     }
 
@@ -259,6 +260,7 @@ def test_span_is_renamed_after_url_resolution(django_setup):
     assert response.status_code == 200
     assert client.flush(2.0)
     assert _spans(post_hook)[0]["name"] == "GET /items/<int:item_id>/"
+    assert _spans(post_hook)[0]["attrs"]["http.route"] == "/items/<int:item_id>/"
 
 
 def test_async_middleware_is_marked_as_coroutine():

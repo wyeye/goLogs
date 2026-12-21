@@ -25,7 +25,7 @@
 | 文档 | 内容 | 目标读者 |
 |---|---|---|
 | [sdk-quickstart.md](sdk-quickstart.md) | SDK 接入一页纸：Key、配置、依赖、生命周期、验证与兼容矩阵 | 业务接入 |
-| [sdk-design.md](sdk-design.md) | Go / Java / Python SDK 统一行为规范与模块设计 | SDK 开发 / 业务接入 |
+| [sdk-design.md](sdk-design.md) | Go / Java / Python / Node.js SDK 统一行为规范与模块设计 | SDK 开发 / 业务接入 |
 | [examples.md](examples.md) | Java (Boot 2/3) → Go → Python 跨语言示例与 `make e2e` 说明 | 所有人 |
 | [Go SDK README](../sdk/go/README.md) | Go SDK 配置、中间件（`net/http`、`gin`）与行为详情 | Go 接入 |
 | [Java SDK README](../sdk/java/README.md) | Java 多模块 SDK、Logback/Log4j2/Log4j 1.x、Servlet、Spring Boot Starter、`golog-all` | Java 接入 |

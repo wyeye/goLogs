@@ -88,6 +88,7 @@ def test_view_logs_carry_the_server_span(wsgi_setup):
     assert span["attrs"] == {
         "http.method": "GET",
         "http.target": "/items/7",
+        "http.route": "/items/7",
         "http.status_code": 200,
     }
 
@@ -109,6 +110,7 @@ def test_route_func_keeps_span_names_low_cardinality(wsgi_setup):
     span = _spans(post_hook)[0]
     assert span["name"] == "GET /items/{id}"
     assert span["attrs"]["http.target"] == "/items/12345"
+    assert span["attrs"]["http.route"] == "/items/{id}"
 
 
 def test_streaming_body_is_covered_by_the_span(wsgi_setup):

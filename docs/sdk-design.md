@@ -16,7 +16,7 @@
 |---|---|---|---|
 | endpoint | `GOLOG_ENDPOINT` | 必填 | Collector 地址，如 `https://logs.example.com` |
 | api_key | `GOLOG_API_KEY` | 必填 | 写入 Key |
-| service | `GOLOG_SERVICE` | 必填 | 服务名 |
+| service | `GOLOG_SERVICE` | 必填 | 服务名（`[A-Za-z0-9._-]{1,128}`，不得为 `.` 或 `..`） |
 | instance | `GOLOG_INSTANCE` | 主机名 | 实例名 |
 | env / version | `GOLOG_ENV` / `GOLOG_VERSION` | 空 | 环境、版本 |
 | min_level | `GOLOG_MIN_LEVEL` | `INFO` | 低于该级别不上报 |
@@ -77,7 +77,7 @@
 
 ### 1.9 协议一致性测试
 
-`sdk/testdata/protocol/*.json` 为统一用例（期望的请求体），三种语言 SDK 的单测都以其为基准，保证字段、级别映射、时间单位一致。
+`sdk/testdata/protocol/*.json` 为统一用例（期望的请求体），四种语言 SDK（Go / Java / Python / Node.js）的单测都以其为基准，保证字段、级别映射、时间单位一致。
 
 ### 1.10 HTTP 语义属性与中间件边界
 
@@ -168,5 +168,5 @@ with golog.start_span("create_order"):
 ## 5. 版本与发布
 
 - 每个 SDK 独立语义化版本；文档注明兼容的协议版本；
-- 发布渠道：Go 通过 GitHub Tag 与 `proxy.golang.org`（`sdk/go/vX.Y.Z`；gin 适配为独立 module，tag 为 `sdk/go/middleware/gin/vX.Y.Z`，打 tag 前须把其 `require .../sdk/go` 固定到已发布的 `sdk/go` 版本）；Java 发布到 Maven Central（Sonatype Central Portal）；Python 发布到 PyPI（`golog-sdk`，Trusted Publishing OIDC）。自动化发布与前置配置见 [release.md](release.md)；
+- 发布渠道：Go 通过 GitHub Tag 与 `proxy.golang.org`（`sdk/go/vX.Y.Z`；gin 适配为独立 module，tag 为 `sdk/go/middleware/gin/vX.Y.Z`，打 tag 前须把其 `require .../sdk/go` 固定到已发布的 `sdk/go` 版本）；Java 发布到 Maven Central（Sonatype Central Portal）；Python 发布到 PyPI（`golog-sdk`，Trusted Publishing OIDC）；Node.js 发布到 GitHub Packages（`@wyeye/golog-sdk`，可选 npmjs）。自动化发布与前置配置见 [release.md](release.md)；
 - 变更需通过协议一致性测试（§1.9）与跨语言 demo（`examples/`）。

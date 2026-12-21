@@ -1,6 +1,6 @@
 # 上报协议 v1
 
-语言无关的发布语言（Published Language）。Go/Java/Python SDK 都是该协议的客户端；Collector 另兼容 OTLP/HTTP（§8）。
+语言无关的发布语言（Published Language）。Go/Java/Python/Node.js SDK 都是该协议的客户端；Collector 另兼容 OTLP/HTTP（§8）。
 
 ## 1. 传输
 
@@ -179,8 +179,8 @@ HTTP 语义属性（约定，SDK 与 Collector 共同遵守）：
 | 状态码 | 含义 | SDK 行为 |
 |---|---|---|
 | 400 | 整批格式非法 | 丢弃该批，自监控计数，不重试 |
-| 401 | Key 无效/过期/吊销（含格式不符合 `gl_<env>_<32 base62>` 的 Key：格式预检即拒绝，不查库） | 丢弃并告警；指数退避降频（避免打爆鉴权） |
-| 403 | 应用被禁用 | 同 401 |
+| 401 | Key 无效/过期/吊销（含格式不符合 `gl_<env>_<32 base62>` 的 Key：格式预检即拒绝，不查库） | 丢弃该批并计数；发送线程暂停 30s 后再继续（避免打爆鉴权） |
+| 403 | 应用被禁用 | 同 401：丢弃该批并暂停发送线程 30s |
 | 413 | 体积/条数超限 | 拆半重试；单条仍超限则丢弃 |
 | 429 | 限流/配额/背压/鉴权卸载 | 按 `Retry-After`（秒）退避重试，延迟封顶 30s；响应头 `X-Golog-Reason: rate\|quota\|backpressure` |
 | 408 | 请求超时 | 指数退避重试 |
@@ -277,4 +277,4 @@ Java 可使用 OpenTelemetry Java Agent（零代码）：设置 `OTEL_EXPORTER_O
 - 新增字段向后兼容，Collector 忽略未知字段；
 - 删除/语义变更必须升 `v`；
 - 每个 SDK 版本文档注明支持的协议版本；
-- 协议一致性测试向量放在 `sdk/testdata/protocol/`（同一份 JSON 供三种语言 SDK 的单测引用）。
+- 协议一致性测试向量放在 `sdk/testdata/protocol/`（同一份 JSON 供四种语言 SDK 的单测引用）。

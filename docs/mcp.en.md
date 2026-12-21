@@ -78,9 +78,10 @@ Each tool's `description` documents the hot/cold window differences (hot tables 
 
 ### 3.0 Application Filter (`app_id`)
 
-`search_logs`, `search_traces`, and `list_services` accept an optional `app_id` (decimal string or integer). Parsing and expansion share the **exact same implementation** (`queryparams.ResolveAppFilter`) as the HTTP API (see [docs/api.md](api.md) §3.1): `app_id` expands to the services registered under that app in the Catalog, intersects with `service` if both are given, returns an empty result if the app has no services, and returns `400 INVALID_PARAM` if the expanded list exceeds 10 services without narrowing via `service`; `list_services` lists only that app's services.
+`search_logs`, `search_traces`, and `list_services` accept an optional `app_id` (decimal string or integer), but they filter along different paths:
 
-Expanded service names pass through the same §4.2 scope check as explicitly provided `service` values. For a scoped token, if an app contains out-of-scope services, the call returns `403 FORBIDDEN_SERVICE` (narrow with `service` to stay within scope) — MCP applies no special exception.
+- `search_logs` and `search_traces`: parsing and expansion share the **exact same implementation** (`queryparams.ResolveAppFilter`) as the HTTP API (see [docs/api.md](api.md) §3.1): `app_id` expands to the services registered under that app in the Catalog, intersects with `service` if both are given, returns an empty result if the app has no services, and returns `400 INVALID_PARAM` if the expanded list exceeds 10 services without narrowing via `service`. Expanded service names pass through the same §4.2 scope check as explicitly provided `service` values: for a scoped token, if an app contains out-of-scope services, the call returns `403 FORBIDDEN_SERVICE` (narrow with `service` to stay within scope) — MCP applies no special exception.
+- `list_services`: `app_id` filters the Catalog service list directly by application, and the §4.2 token-scope decorator then intersects the result with the allowed service set. It does not expand into a `service` list and does not trigger the `400`/`403` rules above; it returns `200` containing only services of that app that are also in token scope (an empty list when the app has no services or none are in scope).
 
 ### 3.1 Three MCP-Specific Differences
 

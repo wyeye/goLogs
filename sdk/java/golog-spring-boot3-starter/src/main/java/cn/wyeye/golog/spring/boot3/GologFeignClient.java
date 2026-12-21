@@ -74,6 +74,7 @@ public class GologFeignClient implements Client {
             }
             span.setAttribute("http.method", method);
             span.setAttribute("http.host", host);
+            span.setAttribute("http.target", Peer.target(request.url()));
             annotatePeer(span, request.url());
             inject(tracer, span, request);
             Response response = delegate.execute(request, options);

@@ -32,4 +32,13 @@ class PeerTest {
         assertEquals(-1, Peer.port(URI.create("http://downstream.test/p")));
         assertEquals("downstream.test", Peer.host(URI.create("http://downstream.test/p")));
     }
+
+    @Test
+    void targetIsPathOnlyWithoutQueryOrUserinfo() {
+        URI uri = URI.create("http://user:hunter2@downstream.test:8443/orders/42?token=SECRET#frag");
+        assertEquals("/orders/42", Peer.target(uri));
+        assertEquals("/orders/42", Peer.target(uri.toString()));
+        assertEquals("/", Peer.target(URI.create("http://downstream.test")));
+        assertEquals("/", Peer.target((URI) null));
+    }
 }

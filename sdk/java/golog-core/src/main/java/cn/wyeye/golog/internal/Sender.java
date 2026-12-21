@@ -161,12 +161,12 @@ final class Sender implements Runnable {
                     }
                     if (p.pastCloseDeadline()) {
                         if (carry != null) {
-                            p.counters.droppedRetry.incrementAndGet();
+                            p.noteDroppedRetry(1L);
                             carry = null;
                         }
                         p.abandonQueued();
                         for (Batch b : pending) {
-                            p.counters.droppedRetry.addAndGet(b.count());
+                            p.noteDroppedRetry(b.count());
                         }
                         pending.clear();
                         pendingBytes = 0;
@@ -290,20 +290,20 @@ final class Sender implements Runnable {
             p.counters.sentBatches.incrementAndGet();
             p.counters.sentRecords.addAndGet(n);
             if (result.rejected > 0) {
-                p.counters.droppedRejected.addAndGet(result.rejected);
+                p.noteDroppedRejected(result.rejected);
                 p.setLastError(result.rejected + " record(s) rejected by collector");
             }
             return;
         }
         if (result.status == 400) {
             // Whole batch invalid: drop, never retry.
-            p.counters.droppedRejected.addAndGet(n);
+            p.noteDroppedRejected(n);
             p.setLastError("batch dropped: " + result.describe());
             return;
         }
         if (result.status == 401 || result.status == 403) {
             // Invalid/revoked key or disabled app: drop and slow down.
-            p.counters.droppedRejected.addAndGet(n);
+            p.noteDroppedRejected(n);
             paused = true;
             pausedUntilNanos = now + Tuning.authPauseMillis * 1_000_000L;
             p.setLastError("batch dropped and sender paused: " + result.describe());
@@ -332,14 +332,14 @@ final class Sender implements Runnable {
             return;
         }
         // Other non-retryable 4xx (404, 405, 415, 422, ...): drop and count.
-        p.counters.droppedRejected.addAndGet(n);
+        p.noteDroppedRejected(n);
         p.setLastError("batch dropped: " + result.describe());
     }
 
     /** Halves an oversized batch; a single record that is too large is dropped. */
     private void splitTooLarge(Batch b) {
         if (b.count() <= 1) {
-            p.counters.droppedRejected.addAndGet(b.count());
+            p.noteDroppedRejected(b.count());
             p.setLastError("record dropped: too large for the collector");
             return;
         }
@@ -369,12 +369,12 @@ final class Sender implements Runnable {
         if (p.isClosing()) {
             // During shutdown a failed batch is given up immediately so that
             // close() cannot hang on a broken collector.
-            p.counters.droppedRetry.addAndGet(b.count());
+            p.noteDroppedRetry(b.count());
             return;
         }
         b.attempts++;
         if (b.attempts > p.config.maxRetries()) {
-            p.counters.droppedRetry.addAndGet(b.count());
+            p.noteDroppedRetry(b.count());
             p.setLastError("batch dropped after " + p.config.maxRetries() + " retries");
             return;
         }
@@ -394,7 +394,7 @@ final class Sender implements Runnable {
         // Drop when the next attempt itself would be older than max_retry_age
         // (this is what makes a long Retry-After harmless).
         if (ageNanos >= maxAgeNanos || delayNanos > maxAgeNanos - ageNanos) {
-            p.counters.droppedRetry.addAndGet(b.count());
+            p.noteDroppedRetry(b.count());
             p.setLastError("batch dropped: older than " + p.config.maxRetryAgeMillis() + "ms");
             return;
         }
@@ -439,7 +439,7 @@ final class Sender implements Runnable {
         while (pendingBytes > budget && pending.size() > 1) {
             Batch oldest = pending.remove(0);
             pendingBytes -= oldest.size;
-            p.counters.droppedRetry.addAndGet(oldest.count());
+            p.noteDroppedRetry(oldest.count());
         }
     }
 
