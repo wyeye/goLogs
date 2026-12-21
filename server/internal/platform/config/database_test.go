@@ -14,7 +14,7 @@ const pgDocument = `
 roles: [collector]
 database:
   driver: postgres
-  dsn: "postgres://golog:secret@127.0.0.1:15432/golog?sslmode=disable"
+  dsn: "postgres://golog:strong-db-pass@127.0.0.1:15432/golog?sslmode=disable"
   schema: golog
   max_open_conns: 7
   max_idle_conns: 3
@@ -29,7 +29,7 @@ func TestDatabaseSectionPostgres(t *testing.T) {
 
 	db := cfg.ResolveDatabase()
 	require.Equal(t, "postgres", db.Driver)
-	require.Equal(t, "postgres://golog:secret@127.0.0.1:15432/golog?sslmode=disable", db.DSN)
+	require.Equal(t, "postgres://golog:strong-db-pass@127.0.0.1:15432/golog?sslmode=disable", db.DSN)
 	require.Equal(t, "golog", db.Schema)
 	require.Equal(t, 7, db.MaxOpenConns)
 	require.Equal(t, 3, db.MaxIdleConns)
@@ -44,7 +44,7 @@ func TestDatabaseSectionDefaults(t *testing.T) {
 
 	db := cfg.ResolveDatabase()
 	require.Equal(t, "mysql", db.Driver, "the mysql section is the default driver")
-	require.Equal(t, "golog:secret@tcp(127.0.0.1:3306)/golog", db.DSN)
+	require.Equal(t, "golog:strong-db-pass@tcp(127.0.0.1:3306)/golog", db.DSN)
 	require.Empty(t, db.Schema)
 	require.Equal(t, 32, db.MaxOpenConns, "pool defaults keep living in the mysql section")
 	require.Equal(t, 16, db.MaxIdleConns)
@@ -61,7 +61,7 @@ database:
 	db := cfg.ResolveDatabase()
 	require.Equal(t, 5, db.MaxOpenConns)
 	require.Equal(t, 2, db.MaxIdleConns)
-	require.Equal(t, "golog:secret@tcp(127.0.0.1:3306)/golog", db.DSN, "the DSN still comes from mysql")
+	require.Equal(t, "golog:strong-db-pass@tcp(127.0.0.1:3306)/golog", db.DSN, "the DSN still comes from mysql")
 	require.Equal(t, "mysql", db.Driver)
 }
 
@@ -69,9 +69,9 @@ func TestDatabaseSectionConflictingDSN(t *testing.T) {
 	doc := `
 roles: [collector]
 database:
-  dsn: "postgres://golog:secret@127.0.0.1:15432/golog"
+  dsn: "postgres://golog:strong-db-pass@127.0.0.1:15432/golog"
 mysql:
-  dsn: "golog:secret@tcp(127.0.0.1:3306)/golog"
+  dsn: "golog:strong-db-pass@tcp(127.0.0.1:3306)/golog"
 redis:
   addrs: ["127.0.0.1:6379"]
 `
@@ -96,7 +96,7 @@ func TestDatabaseSectionUnknownDriver(t *testing.T) {
 roles: [collector]
 database:
   driver: oracle
-  dsn: "golog:secret@tcp(127.0.0.1:3306)/golog"
+  dsn: "golog:strong-db-pass@tcp(127.0.0.1:3306)/golog"
 redis:
   addrs: ["127.0.0.1:6379"]
 `
@@ -110,10 +110,10 @@ func TestDatabaseSectionConflictingDriver(t *testing.T) {
 roles: [collector]
 database:
   driver: postgres
-  dsn: "postgres://golog:secret@127.0.0.1:15432/golog"
+  dsn: "postgres://golog:strong-db-pass@127.0.0.1:15432/golog"
 mysql:
   dialect: goldendb
-  dsn: "golog:secret@tcp(127.0.0.1:3306)/golog"
+  dsn: "golog:strong-db-pass@tcp(127.0.0.1:3306)/golog"
 redis:
   addrs: ["127.0.0.1:6379"]
 `
@@ -126,7 +126,7 @@ func TestMySQLDialectIsDatabaseDriver(t *testing.T) {
 	doc := `
 roles: [collector]
 mysql:
-  dsn: "golog:secret@tcp(127.0.0.1:3306)/golog"
+  dsn: "golog:strong-db-pass@tcp(127.0.0.1:3306)/golog"
   dialect: goldendb
 redis:
   addrs: ["127.0.0.1:6379"]
@@ -142,7 +142,7 @@ redis:
 const databaseOnlyCollector = `
 roles: [collector]
 database:
-  dsn: "golog:secret@tcp(127.0.0.1:3306)/golog"
+  dsn: "golog:strong-db-pass@tcp(127.0.0.1:3306)/golog"
 redis:
   addrs: ["127.0.0.1:6379"]
 `
@@ -164,7 +164,7 @@ func TestLegacyMySQLEnvStillWorks(t *testing.T) {
 	doc := `
 roles: [collector]
 mysql:
-  dsn: "golog:secret@tcp(127.0.0.1:3306)/golog"
+  dsn: "golog:strong-db-pass@tcp(127.0.0.1:3306)/golog"
 redis:
   addrs: ["127.0.0.1:6379"]
 `
@@ -179,12 +179,12 @@ func TestRedactedMasksDatabaseDSN(t *testing.T) {
 	red := cfg.Redacted()
 	require.Contains(t, red.Database.DSN, "postgres://golog:"+RedactedString+"@")
 	require.NotContains(t, red.Database.DSN, "secret")
-	require.NotContains(t, red.String(), "golog:secret@")
+	require.NotContains(t, red.String(), "golog:strong-db-pass@")
 
 	// The legacy section is masked the same way it always was.
 	legacy, err := Parse([]byte(minimalCollector))
 	require.NoError(t, err)
-	require.NotContains(t, legacy.Redacted().String(), "golog:secret@")
+	require.NotContains(t, legacy.Redacted().String(), "golog:strong-db-pass@")
 
 	// A password query parameter is masked too (both spellings).
 	kv := cfg.Database

@@ -17,12 +17,14 @@ on:
         type: boolean
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   publish-maven-central:
     name: Build, sign & publish to Maven Central
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     environment: maven-central
     defaults:
       run:
@@ -37,10 +39,14 @@ jobs:
 
       - name: Resolve version
         id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_AUTO_PUBLISH: ${{ inputs.auto_publish }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            VERSION="${{ inputs.version }}"
-            AUTO_PUBLISH="${{ inputs.auto_publish }}"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            VERSION="$INPUT_VERSION"
+            AUTO_PUBLISH="$INPUT_AUTO_PUBLISH"
           else
             VERSION="${GITHUB_REF_NAME#sdk/java/v}"
             AUTO_PUBLISH="true"
@@ -53,7 +59,9 @@ jobs:
           echo "auto_publish=$AUTO_PUBLISH" >> "$GITHUB_OUTPUT"
 
       - name: Set Maven project version
-        run: mvn -B versions:set -DnewVersion="${{ steps.meta.outputs.version }}" -DgenerateBackupPoms=false
+        env:
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
+        run: mvn -B versions:set -DnewVersion="${RELEASE_VERSION}" -DgenerateBackupPoms=false
 
       - name: Import GPG key
         env:
@@ -82,10 +90,10 @@ jobs:
       - name: Build, test, sign and deploy to Maven Central
         env:
           MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
+          CENTRAL_AUTO_PUBLISH: ${{ steps.meta.outputs.auto_publish }}
         run: >-
           mvn -B -Prelease deploy
-          -Dgpg.passphrase="${MAVEN_GPG_PASSPHRASE}"
-          -Dcentral.autoPublish="${{ steps.meta.outputs.auto_publish }}"
+          -Dcentral.autoPublish="${CENTRAL_AUTO_PUBLISH}"
 
       - name: Create GitHub Release with golog-all jar
         if: github.event_name == 'push'

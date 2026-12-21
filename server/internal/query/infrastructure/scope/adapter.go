@@ -128,10 +128,27 @@ func (a *Adapter) AllowedServices(ctx context.Context, p appscope.Principal) (ma
 	return allowed, false, nil
 }
 
-// resolve expands the applications and merges the explicit services.
+// resolve expands the applications and merges the explicit services. A service
+// name that belongs to more than one application is ambiguous: rather than
+// silently widening the scope to the union, resolution fails closed with an
+// explicit error so the token cannot read another application's service.
 func (a *Adapter) resolve(ctx context.Context, p appscope.Principal) (map[string]struct{}, error) {
 	allowed := make(map[string]struct{})
-	owner := make(map[string]int64)
+	var allServices []catalogdomain.Service
+	if hasNonEmpty(p.Apps) {
+		var err error
+		allServices, err = a.svcs.ListServices(ctx, nil)
+		if err != nil {
+			return nil, fmt.Errorf("query/mcp: list all services: %w", err)
+		}
+	}
+	owners := make(map[string]map[int64]struct{})
+	for _, svc := range allServices {
+		if owners[svc.Name] == nil {
+			owners[svc.Name] = make(map[int64]struct{}, 1)
+		}
+		owners[svc.Name][svc.AppID] = struct{}{}
+	}
 	for _, rawApp := range p.Apps {
 		name := strings.TrimSpace(rawApp)
 		if name == "" {
@@ -148,16 +165,16 @@ func (a *Adapter) resolve(ctx context.Context, p appscope.Principal) (map[string
 			}
 			return nil, fmt.Errorf("query/mcp: resolve application %q: %w", name, err)
 		}
-		services, err := a.svcs.ListServices(ctx, &app.ID)
-		if err != nil {
-			return nil, fmt.Errorf("query/mcp: list services of application %q: %w", name, err)
-		}
-		for _, svc := range services {
-			allowed[svc.Name] = struct{}{}
-			if prev, ok := owner[svc.Name]; ok && prev != app.ID {
-				a.warnAmbiguous(ctx, svc.Name)
+		for _, svc := range allServices {
+			if svc.AppID != app.ID {
+				continue
 			}
-			owner[svc.Name] = app.ID
+			if len(owners[svc.Name]) > 1 {
+				a.warnAmbiguous(ctx, svc.Name)
+				return nil, fmt.Errorf("query/mcp: service %q is ambiguous across applications %s (requested application %q); rename the service or configure an explicit services scope",
+					svc.Name, formatAppIDs(owners[svc.Name]), name)
+			}
+			allowed[svc.Name] = struct{}{}
 		}
 	}
 	for _, raw := range p.Services {
@@ -168,6 +185,30 @@ func (a *Adapter) resolve(ctx context.Context, p appscope.Principal) (map[string
 		allowed[name] = struct{}{}
 	}
 	return allowed, nil
+}
+
+// hasNonEmpty reports whether list has at least one non-blank entry.
+func hasNonEmpty(list []string) bool {
+	for _, v := range list {
+		if strings.TrimSpace(v) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// formatAppIDs renders the owning application ids in deterministic order.
+func formatAppIDs(ids map[int64]struct{}) string {
+	out := make([]int64, 0, len(ids))
+	for id := range ids {
+		out = append(out, id)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	parts := make([]string, len(out))
+	for i, id := range out {
+		parts[i] = fmt.Sprintf("%d", id)
+	}
+	return "[" + strings.Join(parts, ",") + "]"
 }
 
 // warnAmbiguous logs the cross-application service ambiguity once per process.

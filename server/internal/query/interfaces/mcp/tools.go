@@ -105,7 +105,7 @@ func (h *Handler) searchLogsTool() *tool {
 			"from":      timeProp("Window start (inclusive): RFC3339 with offset or epoch milliseconds."),
 			"to":        timeProp("Window end (exclusive): RFC3339 with offset or epoch milliseconds."),
 			"service":   arrayProp("Exact service names (OR, max 10). Omit only when the token scope names at most 10 services; without it the whole scope is searched.", 10),
-			"app_id":    stringProp("Application id (decimal string). Expands to the services of that application, like the page API (intersected with service when both are given); an application with more than 10 services needs service to narrow it."),
+			"app_id":    scalarProp("Application id (decimal string or integer). Expands to the services of that application, like the page API (intersected with service when both are given); an application with more than 10 services needs service to narrow it."),
 			"instance":  stringProp("Exact instance name."),
 			"level_min": enumProp("Minimum level (default DEBUG). level_min >= WARN uses the complete hot path; any lower level reads S3 segments.", "DEBUG", "INFO", "WARN", "ERROR", "FATAL"),
 			"q": stringProp("Keyword expression: `timeout order` = all tokens (AND), `\"query timed out\"` = phrase, " +
@@ -237,7 +237,7 @@ func (h *Handler) searchTracesTool() *tool {
 			"from":    timeProp("Window start (inclusive): RFC3339 with offset or epoch milliseconds."),
 			"to":      timeProp("Window end (exclusive): RFC3339 with offset or epoch milliseconds."),
 			"service": arrayProp("Root-span service names (OR, max 10).", 10),
-			"app_id":  stringProp("Application id (decimal string). Limits the root-span service to that application (same rules as search_logs); involved_service is not affected."),
+			"app_id":  scalarProp("Application id (decimal string or integer). Limits the root-span service to that application (same rules as search_logs); involved_service is not affected."),
 			"involved_service": arrayProp("Keep traces with at least one span of any listed service in the "+
 				"window (OR, max 10; ANDed with service). Without service the token scope is used as the "+
 				"root-span filter.", 10),
@@ -318,7 +318,7 @@ func (h *Handler) listServicesTool() *tool {
 		schema: objectSchema(map[string]any{
 			"from":   timeProp("Window start (inclusive): RFC3339 with offset or epoch milliseconds."),
 			"to":     timeProp("Window end (exclusive): RFC3339 with offset or epoch milliseconds."),
-			"app_id": stringProp("Application id (decimal string). Only list the services of that application."),
+			"app_id": scalarProp("Application id (decimal string or integer). Only list the services of that application."),
 		}, "from", "to"),
 		args: []argSpec{{"from", argTime}, {"to", argTime}, {"app_id", argScalar}},
 		call: func(h *Handler, ctx context.Context, v url.Values) (any, *queryerror.Error) {

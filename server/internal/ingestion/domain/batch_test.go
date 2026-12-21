@@ -195,3 +195,26 @@ func TestValidateResourceSameRulesAsNative(t *testing.T) {
 		require.LessOrEqual(t, len(got), lim.MaxResourceFieldBytes, name)
 	}
 }
+
+// TestParseLogBatchRejectsOversizedArrayOnFallbackPath: an unknown top-level
+// field forces the reference decoder path; the streaming pre-count still stops
+// an oversized logs array before json.Unmarshal materialises it.
+func TestParseLogBatchRejectsOversizedArrayOnFallbackPath(t *testing.T) {
+	lim := DefaultLimits()
+	lim.MaxRecordsPerBatch = 2
+	recs := `{"ts_us":1,"level":"INFO","msg":"a"},{"ts_us":2,"level":"INFO","msg":"b"},{"ts_us":3,"level":"INFO","msg":"c"}`
+	// "unknown" appears before "logs", so fastDecodeBatch bails out immediately.
+	body := []byte(`{"v":1,"unknown":true,"resource":{"service":"s","instance":"i"},"logs":[` + recs + `]}`)
+	_, perr := ParseLogBatch(body, lim)
+	require.NotNil(t, perr)
+	require.Equal(t, 413, perr.Status)
+	require.Equal(t, CodeBatchTooLarge, perr.Code)
+
+	// The span entry has the same protection.
+	spanRecs := `{"name":"a"},{"name":"b"},{"name":"c"}`
+	body = []byte(`{"v":1,"unknown":true,"resource":{"service":"s","instance":"i"},"spans":[` + spanRecs + `]}`)
+	_, perr = ParseSpanBatch(body, lim)
+	require.NotNil(t, perr)
+	require.Equal(t, 413, perr.Status)
+	require.Equal(t, CodeBatchTooLarge, perr.Code)
+}

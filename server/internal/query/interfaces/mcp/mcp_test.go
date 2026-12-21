@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -331,6 +332,13 @@ func TestProtocolErrors(t *testing.T) {
 		require.Equal(t, codeInvalidRequest, resp.Error.Code)
 	})
 
+	t.Run("valid JSON with wrong field types is invalid request", func(t *testing.T) {
+		resp := decodeResponse(t, post(t, h, testToken, `{"jsonrpc":2,"id":1,"method":"ping"}`))
+		require.Equal(t, codeInvalidRequest, resp.Error.Code)
+		resp = decodeResponse(t, post(t, h, testToken, `{"jsonrpc":"2.0","id":1,"method":123}`))
+		require.Equal(t, codeInvalidRequest, resp.Error.Code)
+	})
+
 	t.Run("unknown method", func(t *testing.T) {
 		resp := decodeResponse(t, post(t, h, testToken, rpcBody(1, "resources/list", nil)))
 		require.Equal(t, codeMethodNotFound, resp.Error.Code)
@@ -446,4 +454,95 @@ func TestRateLimit(t *testing.T) {
 	env := decodeToolError(t, second)
 	require.Equal(t, "RATE_LIMITED", env.Error.Code)
 	require.Contains(t, env.Error.Details, "retry_after_seconds")
+}
+
+func TestToolsListSchemasAllowScalarAppID(t *testing.T) {
+	h, _ := newTestHandler(t, nil)
+	resp := decodeResponse(t, post(t, h, testToken, rpcBody(1, "tools/list", map[string]any{})))
+	require.Nil(t, resp.Error)
+	var body struct {
+		Tools []toolDefinition `json:"tools"`
+	}
+	require.NoError(t, json.Unmarshal(resp.Result, &body))
+	for _, name := range []string{"search_logs", "search_traces", "list_services"} {
+		tool := findTool(t, body.Tools, name)
+		props := tool.InputSchema["properties"].(map[string]any)
+		appID := props["app_id"].(map[string]any)
+		types, ok := appID["type"].([]any)
+		require.True(t, ok, "%s app_id type must be a type array", name)
+		require.Contains(t, types, "string")
+		require.Contains(t, types, "integer")
+	}
+}
+
+func TestBatchLimits(t *testing.T) {
+	h, _ := newTestHandler(t, nil)
+
+	// More than maxBatchItems members -> -32600 Invalid Request.
+	members := make([]string, maxBatchItems+1)
+	for i := range members {
+		members[i] = rpcBody(i+1, "ping", nil)
+	}
+	resp := decodeResponse(t, post(t, h, testToken, "["+strings.Join(members, ",")+"]"))
+	require.NotNil(t, resp.Error)
+	require.Equal(t, codeInvalidRequest, resp.Error.Code)
+	require.Contains(t, resp.Error.Message, "batch has")
+
+	// Total response bytes are capped: 20 large get_log results exceed the cap.
+	h2, deps := newTestHandler(t, nil)
+	deps.logs.getByIDFn = func(_ context.Context, id kernel.RecordID, service string, tsUS int64) (queryapp.LogRecordDTO, error) {
+		return queryapp.LogRecordDTO{
+			ID: id.String(), Service: service, TsUS: tsUS,
+			Msg: strings.Repeat("x", 65000),
+		}, nil
+	}
+	members = members[:maxBatchItems]
+	for i := range members {
+		members[i] = rpcBody(i+1, "tools/call", map[string]any{
+			"name": "get_log", "arguments": map[string]any{"id": "100"},
+		})
+	}
+	rec := post(t, h2, testToken, "["+strings.Join(members, ",")+"]")
+	require.Equal(t, http.StatusOK, rec.Code)
+	var respErr rpcResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &respErr))
+	require.NotNil(t, respErr.Error)
+	require.Equal(t, codeInternalError, respErr.Error.Code)
+	require.Contains(t, respErr.Error.Message, "batch response exceeds")
+}
+
+func TestRateLimitAppliesToEveryMethod(t *testing.T) {
+	for _, method := range []string{"initialize", "tools/list", "ping"} {
+		t.Run(method, func(t *testing.T) {
+			h, _ := newTestHandler(t, func(c *Config) { c.RateLimitPerMin = 1 })
+			var params any
+			if method == "initialize" {
+				params = map[string]any{"protocolVersion": LatestProtocolVersion}
+			}
+			require.Equal(t, http.StatusOK, post(t, h, testToken, rpcBody(1, method, params)).Code)
+			resp := decodeResponse(t, post(t, h, testToken, rpcBody(2, method, params)))
+			require.NotNil(t, resp.Error)
+			require.Equal(t, codeRateLimited, resp.Error.Code)
+		})
+	}
+}
+
+func TestDefaultLimitValidation(t *testing.T) {
+	deps := Deps{Logs: &fakeLogs{}, Traces: &fakeTraces{}, Catalog: &fakeCatalog{}}
+	base := Config{
+		Tokens:   []Token{{Name: "tok", Token: testToken, Apps: []string{"*"}}},
+		MaxLimit: 10,
+		Clock:    kernel.NewFakeClock(fixedNow),
+		Logger:   slog.New(slog.DiscardHandler),
+	}
+	cfg := base
+	cfg.DefaultLimit = 50
+	_, err := New(cfg, deps)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "DefaultLimit must be in [1,10]")
+
+	cfg = base
+	cfg.DefaultLimit = 10
+	_, err = New(cfg, deps)
+	require.NoError(t, err)
 }

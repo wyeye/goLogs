@@ -14,7 +14,7 @@ roles: [query]
 http:
   console_tokens: ["console-token"]
 mysql:
-  dsn: "golog:secret@tcp(127.0.0.1:3306)/golog"
+  dsn: "golog:strong-db-pass@tcp(127.0.0.1:3306)/golog"
 redis:
   addrs: ["127.0.0.1:6379"]
 s3:
@@ -66,7 +66,7 @@ func TestMCPTokenFile(t *testing.T) {
 	doc := `
 roles: [collector]
 mysql:
-  dsn: "golog:secret@tcp(127.0.0.1:3306)/golog"
+  dsn: "golog:strong-db-pass@tcp(127.0.0.1:3306)/golog"
 redis:
   addrs: ["127.0.0.1:6379"]
 query:
@@ -161,6 +161,23 @@ func TestMCPValidation(t *testing.T) {
 			wantErr: "default_limit",
 		},
 		{
+			name:    "default limit zero",
+			mutate:  func(c *Config) { c.Query.MCP.DefaultLimit = 0 },
+			wantErr: "must be in [1,1000]",
+		},
+		{
+			name:    "default limit above query max limit",
+			mutate:  func(c *Config) { c.Query.MaxLimit = 5 },
+			wantErr: "must not exceed query.max_limit",
+		},
+		{
+			name: "placeholder replace-with token",
+			mutate: func(c *Config) {
+				c.Query.MCP.Tokens[0].Token = "replace-with-a-real-16+-char-token"
+			},
+			wantErr: "query.mcp.tokens[0].token",
+		},
+		{
 			name:    "negative rate limit",
 			mutate:  func(c *Config) { c.Query.MCP.RateLimitPerMin = -1 },
 			wantErr: "rate_limit_per_min",
@@ -190,6 +207,7 @@ func TestMCPValidation(t *testing.T) {
 func TestMCPValidationAuthDisabledNeedsNoToken(t *testing.T) {
 	cfg, err := Parse([]byte(mcpQueryDoc))
 	require.NoError(t, err)
+	cfg.Dev = true
 	cfg.Query.MCP.Tokens = nil
 	cfg.HTTP.AuthDisabled = true
 	require.NoError(t, cfg.Validate())

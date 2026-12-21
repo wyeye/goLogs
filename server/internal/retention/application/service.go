@@ -111,7 +111,28 @@ func (s *Service) Replace(ctx context.Context, ps []domain.RetentionPolicy) ([]d
 	}
 	s.invalidate()
 	domain.Sort(saved)
+	if s.cfg.Logger != nil {
+		s.cfg.Logger.InfoContext(ctx, "audit: retention policies replaced",
+			"policy_count", len(saved), "policies", policyAuditEntries(saved))
+	}
 	return saved, nil
+}
+
+// policyAuditEntries renders the replaced policy set for the structured audit
+// log (no credentials are involved; scopes and retention bounds only).
+func policyAuditEntries(ps []domain.RetentionPolicy) []map[string]any {
+	out := make([]map[string]any, 0, len(ps))
+	for _, p := range ps {
+		out = append(out, map[string]any{
+			"id":            p.ID,
+			"app_id":        p.AppID,
+			"service":       p.Service,
+			"hot_days":      p.HotDays,
+			"cold_days":     p.ColdDays,
+			"hot_min_level": p.HotMinLevel.String(),
+		})
+	}
+	return out
 }
 
 // Resolve returns the policy applying to (appID, service), or the built-in

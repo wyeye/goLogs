@@ -42,6 +42,10 @@ const (
 	EnvStorageLocalDir = "GOLOG_STORAGE_LOCAL_DIR"
 	// EnvConsoleTokens overrides http.console_tokens (comma separated).
 	EnvConsoleTokens = "GOLOG_CONSOLE_TOKENS"
+	// EnvReadonlyConsoleTokens overrides http.readonly_console_tokens.
+	EnvReadonlyConsoleTokens = "GOLOG_READONLY_CONSOLE_TOKENS"
+	// EnvDev overrides the explicit development-mode flag.
+	EnvDev = "GOLOG_DEV"
 	// EnvCursorSecret overrides query.cursor_secret.
 	EnvCursorSecret = "GOLOG_CURSOR_SECRET"
 	// EnvNodeID overrides node.id.
@@ -155,6 +159,8 @@ var envOverrides = []envOverride{
 	{EnvStorageType, stringSetter(func(c *Config) *string { return &c.Storage.Type })},
 	{EnvStorageLocalDir, stringSetter(func(c *Config) *string { return &c.Storage.Local.Dir })},
 	{EnvConsoleTokens, listSetter(func(c *Config) *[]string { return &c.HTTP.ConsoleTokens })},
+	{EnvReadonlyConsoleTokens, listSetter(func(c *Config) *[]string { return &c.HTTP.ReadonlyConsoleTokens })},
+	{EnvDev, boolSetter(func(c *Config) *bool { return &c.Dev })},
 	{EnvCursorSecret, stringSetter(func(c *Config) *string { return &c.Query.CursorSecret })},
 	{EnvNodeID, stringSetter(func(c *Config) *string { return &c.Node.ID })},
 	{EnvLogLevel, stringSetter(func(c *Config) *string { return &c.Logging.Level })},

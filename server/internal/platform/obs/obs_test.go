@@ -525,3 +525,23 @@ func TestBufferPayloadMetrics(t *testing.T) {
 	require.EqualValues(t, 1, values["errors"]["unknown"])
 	require.EqualValues(t, 1, counts["compress"])
 }
+
+// TestReadinessBareHandlerHidesDetails: the anonymous /readyz response carries
+// only the aggregate status, never check names, hosts, ports or driver errors.
+func TestReadinessBareHandlerHidesDetails(t *testing.T) {
+	r := NewReadiness(ReadinessConfig{})
+	require.NoError(t, r.Add(Check{Name: "mysql", Critical: true, Fn: func(context.Context) error {
+		return errors.New("dial tcp 10.0.0.7:3306: driver: bad connection")
+	}}))
+	rec := httptest.NewRecorder()
+	r.BareHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+	require.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
+	var body map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	require.Equal(t, StatusFailed, body["status"])
+	require.NotContains(t, body, "checks")
+	require.NotContains(t, rec.Body.String(), "10.0.0.7")
+	require.NotContains(t, rec.Body.String(), "mysql")
+	require.NotContains(t, rec.Body.String(), "driver")
+}

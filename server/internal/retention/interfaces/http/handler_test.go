@@ -317,3 +317,27 @@ func requireErrorEnvelope(t *testing.T, body map[string]any, wantCode string) {
 	require.Equal(t, wantCode, e["code"])
 	require.NotEmpty(t, e["message"])
 }
+
+// TestErrorsAreSanitizedAndNoStore: backend/timeout errors never echo internal
+// driver/host details and every response carries Cache-Control: no-store.
+func TestErrorsAreSanitizedAndNoStore(t *testing.T) {
+	internalErr := errors.New("dial tcp 10.0.0.7:3306: driver: bad connection")
+	svc := &fakePolicyService{listErr: internalErr}
+	mux := newTestHandler(t, svc, &fakePlanner{})
+	w, _ := do(t, mux, http.MethodGet, PathRetentionPolicies, "")
+	require.Equal(t, http.StatusServiceUnavailable, w.Code)
+	require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+	require.NotContains(t, w.Body.String(), "10.0.0.7")
+	require.NotContains(t, w.Body.String(), "driver")
+
+	svc.listErr = context.DeadlineExceeded
+	w, _ = do(t, mux, http.MethodGet, PathRetentionPolicies, "")
+	require.Equal(t, http.StatusGatewayTimeout, w.Code)
+	require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+	require.NotContains(t, w.Body.String(), "context deadline")
+
+	planner := &fakePlanner{err: internalErr}
+	w, _ = do(t, newTestHandler(t, &fakePolicyService{}, planner), http.MethodGet, PathDDLPlan, "")
+	require.Equal(t, http.StatusServiceUnavailable, w.Code)
+	require.NotContains(t, w.Body.String(), "10.0.0.7")
+}

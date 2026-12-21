@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -186,7 +187,17 @@ func buildPostgresDSN(raw string) (*pgx.ConnConfig, error) {
 	}
 	cfg, err := pgx.ParseConfig(raw)
 	if err != nil {
-		return nil, fmt.Errorf("sqldb: parse DSN: %w", err)
+		redacted := redactPostgresDSN(raw)
+		msg := err.Error()
+		if raw != "" {
+			msg = strings.ReplaceAll(msg, raw, redacted)
+		}
+		for _, secret := range postgresDSNSecrets(raw) {
+			if secret != "" {
+				msg = strings.ReplaceAll(msg, secret, "***redacted***")
+			}
+		}
+		return nil, fmt.Errorf("sqldb: parse DSN %q: %s", redacted, msg)
 	}
 	if cfg.ConnectTimeout == 0 {
 		cfg.ConnectTimeout = defaultDialTimeout
@@ -195,4 +206,76 @@ func buildPostgresDSN(raw string) (*pgx.ConnConfig, error) {
 		cfg.RuntimeParams = make(map[string]string, 1)
 	}
 	return cfg, nil
+}
+
+// redactPostgresDSN masks the password in a PostgreSQL URL or keyword/value DSN
+// before it is included in an error message.
+func redactPostgresDSN(raw string) string {
+	if strings.Contains(raw, "://") {
+		base, query, hasQuery := strings.Cut(raw, "?")
+		if i := strings.Index(base, "://"); i >= 0 {
+			rest := base[i+3:]
+			if at := strings.LastIndexByte(rest, '@'); at > 0 {
+				userinfo := rest[:at]
+				if colon := strings.IndexByte(userinfo, ':'); colon >= 0 {
+					base = base[:i+3+colon+1] + "***redacted***" + rest[at:]
+				}
+			}
+		}
+		if hasQuery {
+			base += "?" + maskPostgresQuery(query)
+		}
+		return base
+	}
+	fields := strings.Fields(raw)
+	for i, f := range fields {
+		if k, _, ok := strings.Cut(f, "="); ok && strings.EqualFold(k, "password") {
+			fields[i] = k + "=***redacted***"
+		}
+	}
+	return strings.Join(fields, " ")
+}
+
+// maskPostgresQuery masks credential query parameters of a URL DSN.
+func maskPostgresQuery(query string) string {
+	parts := strings.Split(query, "&")
+	for i, part := range parts {
+		k, _, ok := strings.Cut(part, "=")
+		if !ok {
+			continue
+		}
+		switch strings.ToLower(k) {
+		case "password", "passwd", "pwd", "secret", "sslkey", "ssl-key", "tls-key":
+			parts[i] = k + "=***redacted***"
+		}
+	}
+	return strings.Join(parts, "&")
+}
+
+// postgresDSNSecrets returns the password values of a DSN so error messages can
+// be scrubbed even if the driver echoes the decoded password.
+func postgresDSNSecrets(raw string) []string {
+	var out []string
+	if strings.Contains(raw, "://") {
+		if u, err := url.Parse(raw); err == nil && u.User != nil {
+			if p, ok := u.User.Password(); ok {
+				out = append(out, p)
+			}
+		}
+		if _, query, ok := strings.Cut(raw, "?"); ok {
+			if q, err := url.ParseQuery(query); err == nil {
+				for _, k := range []string{"password", "passwd", "pwd", "secret"} {
+					if v := q.Get(k); v != "" {
+						out = append(out, v)
+					}
+				}
+			}
+		}
+	}
+	for _, f := range strings.Fields(raw) {
+		if k, v, ok := strings.Cut(f, "="); ok && strings.EqualFold(k, "password") && v != "" {
+			out = append(out, strings.Trim(v, "\"'"))
+		}
+	}
+	return out
 }

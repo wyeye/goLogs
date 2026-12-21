@@ -22,7 +22,7 @@ services:
     environment:
       POSTGRES_DB: golog
       POSTGRES_USER: golog
-      POSTGRES_PASSWORD: golog
+      POSTGRES_PASSWORD: golog-dev-pass-9f3a
     ports: ["127.0.0.1:15432:5432"]
     healthcheck:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "golog", "-d", "golog"]
@@ -39,11 +39,11 @@ services:
       - --collation-server=utf8mb4_bin
       - --skip-log-bin
     environment:
-      MYSQL_ROOT_PASSWORD: golog
+      MYSQL_ROOT_PASSWORD: golog-dev-pass-9f3a
       MYSQL_DATABASE: golog
     ports: ["127.0.0.1:13306:3306"]
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-pgolog"]
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-pgolog-dev-pass-9f3a"]
       interval: 3s
       timeout: 3s
       retries: 40

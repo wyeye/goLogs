@@ -10,8 +10,13 @@
 #   GOLOG_HTTP_METRICS_TOKEN, GOLOG_CHUNKER_DEAD_LETTER_PREFIX,
 #   GOLOG_INDEXER_DEAD_LETTER_PREFIX.
 #
-# This file is a DEVELOPMENT configuration: it points at the docker-compose
-# infrastructure of deploy/docker-compose.yml and contains example secrets.
+# This file contains NO usable default secrets: every credential is a mandatory
+# ${ENV} reference that fails to expand when unset. Supply them through the
+# environment (or the matching GOLOG_* override) before starting the server.
+# For local development use deploy/golog.local.example.yaml with dev: true.
+
+# Explicit development mode (default false = production secret checks).
+dev: false
 
 # Roles served by this process (docs/operations.md §1). One of:
 # collector, chunker, indexer, compactor, retention, query, or "all".
@@ -47,19 +52,26 @@ http:
   # In-process TLS (optional; production usually terminates TLS at the LB).
   tls_cert: ""
   tls_key: ""
-  # Console/query API tokens (docs/architecture.md §8). Every token grants full
-  # console access. Prefer GOLOG_CONSOLE_TOKENS (comma separated) or a mounted
-  # tokens file in production.
-  console_tokens: ["dev-console-token-change-me"]
+  # Console/query API tokens (docs/architecture.md §8). Every token in this list
+  # grants full admin access; set it via GOLOG_CONSOLE_TOKENS (comma separated)
+  # or console_tokens_file. Empty here forces a real token from the environment.
+  console_tokens: []
+  # Read-only console/query API tokens: GET/query endpoints only; management
+  # writes require a full-access console token above. Set via
+  # GOLOG_READONLY_CONSOLE_TOKENS or a mounted file.
+  readonly_console_tokens: []
   # File with one token per line; lines starting with '#' are ignored.
   console_tokens_file: ""
-  # Development only: disables console authentication. Never in production.
+  readonly_console_tokens_file: ""
+  # Per-token rate limit for console/query/admin requests (0 disables).
+  rate_limit_per_min: 600
+  # Development only: disables console authentication (rejected in production).
   auth_disabled: false
-  # Protects the operations endpoints (docs/operations.md §5): when set, /metrics
-  # and the detailed /readyz require "Authorization: Bearer <metrics_token>";
-  # /healthz stays open and an anonymous /readyz answers only the aggregate
-  # status. Empty = open (development). Prefer GOLOG_HTTP_METRICS_TOKEN.
-  metrics_token: ""
+  # Protects the operations endpoints (docs/operations.md §5): /metrics and the
+  # detailed /readyz require "Authorization: Bearer <metrics_token>"; /healthz
+  # stays open and an anonymous /readyz answers only the aggregate status.
+  # Required in production; supply it via the environment.
+  metrics_token: "${GOLOG_HTTP_METRICS_TOKEN}"
 
 # Relational database. `mysql` below is the backward-compatible spelling; the
 # dialect-neutral `database` section is preferred for new deployments and takes
@@ -69,7 +81,7 @@ http:
 #   # "mysql" (development/CI), "goldendb" (production) or "postgres".
 #   driver: postgres
 #   # libpq DSN; the application account needs DML rights only.
-#   dsn: "postgres://golog:secret@127.0.0.1:5432/golog?sslmode=disable"
+#   dsn: "postgres://USER:PASSWORD@127.0.0.1:5432/golog?sslmode=disable"
 #   # PostgreSQL schema searched first (default public); ignored by MySQL.
 #   schema: public
 #   max_open_conns: 32
@@ -79,7 +91,8 @@ http:
 mysql:
   # go-sql-driver/mysql DSN. The application account needs DML rights only
   # (docs/storage.md §4.2). charset/timeouts are merged by the server.
-  dsn: "root:golog@tcp(127.0.0.1:13306)/golog?parseTime=false"
+  # Mandatory env reference: no default credentials are shipped.
+  dsn: "${GOLOG_MYSQL_DSN}"
   # "mysql" (development/CI), "goldendb" (production) or "postgres"; the alias
   # of database.driver.
   dialect: mysql
@@ -93,7 +106,7 @@ mysql:
 # (docs/operations.md §4). Same database and dialect as mysql.dsn; prefer the
 # GOLOG_DB_DDL_DSN environment variable over writing the password here.
 # database:
-#   ddl_dsn: "golog_ddl:CHANGE_ME@tcp(127.0.0.1:13306)/golog?parseTime=false"
+#   ddl_dsn: "golog_ddl:YOUR_DDL_PASSWORD@tcp(127.0.0.1:13306)/golog?parseTime=false"
 
 redis:
   # One address = standalone, master_name = sentinel, several = cluster
@@ -130,8 +143,8 @@ storage:
 s3:
   # S3-compatible endpoint WITHOUT scheme, e.g. "s3.internal:9000".
   endpoint: "127.0.0.1:19090"
-  access_key: "golog"
-  secret_key: "gologsecret"
+  access_key: "${GOLOG_S3_ACCESS_KEY}"
+  secret_key: "${GOLOG_S3_SECRET_KEY}"
   region: "us-east-1"
   use_ssl: false
   # Path-style addressing is required by most self-hosted stores (MinIO, Ceph,
@@ -391,7 +404,7 @@ query:
   scan_budget_segments: 5000
   # HMAC secret of the pagination cursors. Required for the query role, must be
   # identical on every query node. Prefer GOLOG_CURSOR_SECRET.
-  cursor_secret: "dev-cursor-secret-change-me-0123456789"
+  cursor_secret: "${GOLOG_CURSOR_SECRET}"
   cursor_ttl: 15m
   seal_lag: 5m
   tail_buffer: 128

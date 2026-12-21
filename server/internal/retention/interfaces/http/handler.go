@@ -378,7 +378,9 @@ type errorEnvelope struct {
 	Error errorBody `json:"error"`
 }
 
-// fail maps an application/domain error to the API envelope.
+// fail maps an application/domain error to the API envelope. Internal error
+// details (driver errors, host names, timeouts) stay in the server log and are
+// never reflected to the caller; every error response is marked no-store.
 func (h *Handler) fail(w http.ResponseWriter, err error) {
 	var validation *domain.ValidationError
 	switch {
@@ -386,20 +388,27 @@ func (h *Handler) fail(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, "INVALID_PARAM", "invalid retention policies",
 			map[string]any{"violations": validation.Violations})
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-		writeError(w, http.StatusGatewayTimeout, "QUERY_TIMEOUT", err.Error(), nil)
+		if h.cfg.Logger != nil {
+			h.cfg.Logger.Error("retention: http handler timed out", "path", PathRetentionPolicies, "err", err)
+		}
+		writeError(w, http.StatusGatewayTimeout, "QUERY_TIMEOUT", "retention policy request timed out", nil)
 	case errors.Is(err, domain.ErrConflict):
-		writeError(w, http.StatusConflict, "CONFLICT", err.Error(), nil)
+		if h.cfg.Logger != nil {
+			h.cfg.Logger.Warn("retention: http handler conflict", "path", PathRetentionPolicies, "err", err)
+		}
+		writeError(w, http.StatusConflict, "CONFLICT", "retention policy set changed concurrently; retry", nil)
 	default:
 		if h.cfg.Logger != nil {
 			h.cfg.Logger.Error("retention: http handler failed", "path", PathRetentionPolicies, "err", err)
 		}
-		writeError(w, http.StatusServiceUnavailable, "BACKEND_UNAVAILABLE", err.Error(), nil)
+		writeError(w, http.StatusServiceUnavailable, "BACKEND_UNAVAILABLE", "retention policy backend unavailable", nil)
 	}
 }
 
 // writeJSON writes v as JSON with the given status code.
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(v); err != nil {
 		return // the response is already committed

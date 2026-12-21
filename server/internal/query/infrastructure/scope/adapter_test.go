@@ -57,8 +57,8 @@ func newFixture(t *testing.T) (*Adapter, *fakeApps, *fakeServices, *kernel.FakeC
 	}}
 	svcs := &fakeServices{
 		byApp: map[int64][]catalogdomain.Service{
-			1: {{ID: 11, AppID: 1, Name: "svc-a1"}, {ID: 12, AppID: 1, Name: "shared"}},
-			2: {{ID: 21, AppID: 2, Name: "svc-b1"}, {ID: 22, AppID: 2, Name: "shared"}},
+			1: {{ID: 11, AppID: 1, Name: "svc-a1"}},
+			2: {{ID: 21, AppID: 2, Name: "svc-b1"}},
 		},
 	}
 	svcs.all = append(append([]catalogdomain.Service(nil), svcs.byApp[1]...), svcs.byApp[2]...)
@@ -73,12 +73,12 @@ func TestAllowedServicesExpandsApps(t *testing.T) {
 	allowed, all, err := a.AllowedServices(context.Background(), appscope.Principal{Name: "t", Apps: []string{"app-a"}})
 	require.NoError(t, err)
 	require.False(t, all)
-	require.Equal(t, []string{"shared", "svc-a1"}, keys(allowed))
+	require.Equal(t, []string{"svc-a1"}, keys(allowed))
 
 	// Explicit services are merged.
 	allowed, _, err = a.AllowedServices(context.Background(), appscope.Principal{Name: "t2", Apps: []string{"app-a"}, Services: []string{"extra"}})
 	require.NoError(t, err)
-	require.Equal(t, []string{"extra", "shared", "svc-a1"}, keys(allowed))
+	require.Equal(t, []string{"extra", "svc-a1"}, keys(allowed))
 }
 
 func TestAllowedServicesUnknownAppFailsClosed(t *testing.T) {
@@ -86,7 +86,38 @@ func TestAllowedServicesUnknownAppFailsClosed(t *testing.T) {
 	allowed, all, err := a.AllowedServices(context.Background(), appscope.Principal{Name: "t", Apps: []string{"missing", "app-b"}})
 	require.NoError(t, err)
 	require.False(t, all)
-	require.Equal(t, []string{"shared", "svc-b1"}, keys(allowed))
+	require.Equal(t, []string{"svc-b1"}, keys(allowed))
+}
+
+// TestAllowedServicesAmbiguousServiceFailsClosed: a service name that exists
+// under several applications is rejected instead of unioned into the scope.
+func TestAllowedServicesAmbiguousServiceFailsClosed(t *testing.T) {
+	apps := &fakeApps{byName: map[string]accessdomain.Application{
+		"app-a": {ID: 1, Name: "app-a"},
+		"app-b": {ID: 2, Name: "app-b"},
+	}}
+	svcs := &fakeServices{all: []catalogdomain.Service{
+		{ID: 11, AppID: 1, Name: "svc-a1"},
+		{ID: 12, AppID: 1, Name: "shared"},
+		{ID: 21, AppID: 2, Name: "svc-b1"},
+		{ID: 22, AppID: 2, Name: "shared"},
+	}}
+	a, err := New(Config{Applications: apps, Services: svcs})
+	require.NoError(t, err)
+
+	_, _, err = a.AllowedServices(context.Background(), appscope.Principal{Name: "a", Apps: []string{"app-a"}})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "ambiguous")
+	require.Contains(t, err.Error(), "shared")
+
+	// An unambiguous application still resolves normally.
+	_, _, err = a.AllowedServices(context.Background(), appscope.Principal{Name: "b", Apps: []string{"app-b"}})
+	require.Error(t, err, "app-b also owns the ambiguous shared service")
+
+	// Explicit services only (no apps) are unchanged.
+	allowed, _, err := a.AllowedServices(context.Background(), appscope.Principal{Name: "c", Services: []string{"svc-a1"}})
+	require.NoError(t, err)
+	require.Equal(t, []string{"svc-a1"}, keys(allowed))
 }
 
 // TestDoubleAppFixtures pins the two-application scope model: each application
@@ -100,7 +131,6 @@ func TestDoubleAppFixtures(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, all)
 	require.Contains(t, onlyA, "svc-a1")
-	require.Contains(t, onlyA, "shared", "a name under both applications is readable through either one")
 	require.NotContains(t, onlyA, "svc-b1", "the other application's exclusive service stays out of scope")
 
 	onlyB, _, err := a.AllowedServices(ctx, appscope.Principal{Name: "b", Apps: []string{"app-b"}})

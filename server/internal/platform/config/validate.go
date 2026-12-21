@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -12,9 +13,83 @@ import (
 // MinConsoleTokenLen is the shortest console token Validate accepts.
 const MinConsoleTokenLen = 12
 
-// placeholderMarker is the substring of the secrets shipped in the example
-// configuration and the compose files ("...-change-me").
-const placeholderMarker = "change-me"
+// placeholderMarkers are substrings of the example/development credentials that
+// must never reach a production deployment.
+var placeholderMarkers = []string{
+	"change-me", "changeme", "replace-with", "dev-console-token", "gologsecret",
+	"placeholder", "example", "your-secret", "your-password", "default-secret",
+	"default-password",
+}
+
+// weakSecrets are exact default passwords/tokens that are public knowledge.
+var weakSecrets = map[string]bool{
+	"golog": true, "gologsecret": true, "root": true, "password": true,
+	"passwd": true, "123456": true, "admin": true,
+	"postgres": true, "mysql": true, "changeme": true, "change-me": true,
+	"test": true, "dev": true,
+}
+
+// containsPlaceholder reports whether s carries a known placeholder marker.
+func containsPlaceholder(s string) bool {
+	lower := strings.ToLower(strings.TrimSpace(s))
+	for _, m := range placeholderMarkers {
+		if strings.Contains(lower, m) {
+			return true
+		}
+	}
+	return false
+}
+
+// isWeakSecret reports whether s is a placeholder or a publicly known weak
+// credential.
+func isWeakSecret(s string) bool {
+	lower := strings.ToLower(strings.TrimSpace(s))
+	if lower == "" {
+		return false
+	}
+	if containsPlaceholder(lower) {
+		return true
+	}
+	return weakSecrets[lower]
+}
+
+// dsnPasswords extracts the password(s) carried by a MySQL or PostgreSQL DSN.
+func dsnPasswords(dsn string) []string {
+	dsn = strings.TrimSpace(dsn)
+	if dsn == "" {
+		return nil
+	}
+	var out []string
+	if strings.Contains(dsn, "://") {
+		if u, err := url.Parse(dsn); err == nil && u.User != nil {
+			if p, ok := u.User.Password(); ok {
+				out = append(out, p)
+			}
+		}
+		return out
+	}
+	base, query, _ := strings.Cut(dsn, "?")
+	if at := strings.LastIndex(base, "@"); at > 0 {
+		userinfo := base[:at]
+		if _, pass, ok := strings.Cut(userinfo, ":"); ok && pass != "" {
+			out = append(out, pass)
+		}
+	}
+	// libpq keyword/value form: host=... user=... password=...
+	for _, f := range strings.Fields(base) {
+		if k, v, ok := strings.Cut(f, "="); ok && strings.EqualFold(k, "password") {
+			out = append(out, strings.Trim(v, "\"'"))
+		}
+	}
+	if query != "" {
+		if q, err := url.ParseQuery(query); err == nil {
+			if p := q.Get("password"); p != "" {
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
 
 // maxGroupCommitWindow is the largest accepted ingest.group_commit_window: the
 // window is pure added latency in the request path (docs/perf-design.md §5 R2).
@@ -30,13 +105,19 @@ func (c *Config) InsecureWarnings() []string {
 	}
 	var out []string
 	for _, tok := range c.HTTP.ConsoleTokens {
-		if strings.Contains(strings.ToLower(tok), placeholderMarker) {
+		if containsPlaceholder(tok) {
 			out = append(out, "http.console_tokens still contains the example placeholder token; replace it (GOLOG_CONSOLE_TOKENS or console_tokens_file)")
 			break
 		}
 	}
+	for _, tok := range c.HTTP.ReadonlyConsoleTokens {
+		if containsPlaceholder(tok) {
+			out = append(out, "http.readonly_console_tokens still contains the example placeholder token; replace it")
+			break
+		}
+	}
 	for _, tok := range c.Query.MCP.Tokens {
-		if strings.Contains(strings.ToLower(tok.Token), placeholderMarker) {
+		if containsPlaceholder(tok.Token) {
 			out = append(out, "query.mcp.tokens still contains the example placeholder token; generate a real token")
 			break
 		}
@@ -44,10 +125,10 @@ func (c *Config) InsecureWarnings() []string {
 	if c.Query.MCP.Enabled && c.HTTP.AuthDisabled {
 		out = append(out, "http.auth_disabled is set: the MCP endpoint accepts every request with full access")
 	}
-	if strings.Contains(strings.ToLower(c.Query.CursorSecret), placeholderMarker) {
+	if containsPlaceholder(c.Query.CursorSecret) {
 		out = append(out, "query.cursor_secret still contains the example placeholder secret; replace it (GOLOG_CURSOR_SECRET)")
 	}
-	if c.Storage.IsS3() && strings.Contains(strings.ToLower(c.S3.SecretKey), "gologsecret") {
+	if c.Storage.IsS3() && (strings.EqualFold(c.S3.SecretKey, "gologsecret") || containsPlaceholder(c.S3.SecretKey)) {
 		out = append(out, "s3.secret_key is the example development secret; replace it (GOLOG_S3_SECRET_KEY)")
 	}
 	// The local store is a single-node backend (docs/operations.md §2.3): a
@@ -77,12 +158,19 @@ func (c *Config) allRolesInOneProcess() bool {
 	return true
 }
 
+// Validated reports whether Validate has run on this configuration (true for
+// every config loaded/parsed through this package). The composition root uses
+// it to distinguish a validated production configuration from a programmatic
+// development/test Config.
+func (c *Config) Validated() bool { return c != nil && c.validated }
+
 // Validate checks the configuration and returns a (multi-)error describing every
 // problem found, so an operator can fix the file in one pass.
 func (c *Config) Validate() error {
 	if c == nil {
 		return errors.New("config: nil config")
 	}
+	c.validated = true
 	var errs []error
 	add := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
 
@@ -118,7 +206,25 @@ func (c *Config) Validate() error {
 	for i, tok := range c.HTTP.ConsoleTokens {
 		if len(tok) < MinConsoleTokenLen {
 			add("http.console_tokens[%d]: must be at least %d characters (a console token grants full admin access)", i, MinConsoleTokenLen)
+		} else if !c.Dev && isWeakSecret(tok) {
+			add("http.console_tokens[%d]: placeholder or weak token is rejected in production; generate a real token or use dev: true/--dev for development", i)
 		}
+	}
+	for i, tok := range c.HTTP.ReadonlyConsoleTokens {
+		if len(tok) < MinConsoleTokenLen {
+			add("http.readonly_console_tokens[%d]: must be at least %d characters", i, MinConsoleTokenLen)
+		} else if !c.Dev && isWeakSecret(tok) {
+			add("http.readonly_console_tokens[%d]: placeholder or weak token is rejected in production; generate a real token", i)
+		}
+		if containsToken(c.HTTP.ConsoleTokens, tok) {
+			add("http.readonly_console_tokens[%d]: token must not duplicate a full-access console token", i)
+		}
+	}
+	if c.HTTP.RateLimitPerMin < 0 {
+		add("http.rate_limit_per_min: must not be negative (0 disables the limiter)")
+	}
+	if !c.Dev && c.HTTP.AuthDisabled {
+		add("http.auth_disabled: rejected in production; use --dev / dev: true / GOLOG_DEV=true for development only")
 	}
 	if c.HTTP.ReadHeaderTimeout.D() < 0 || c.HTTP.ReadTimeout.D() < 0 ||
 		c.HTTP.WriteTimeout.D() < 0 || c.HTTP.IdleTimeout.D() < 0 || c.HTTP.ShutdownTimeout.D() < 0 {
@@ -130,8 +236,12 @@ func (c *Config) Validate() error {
 	if base := NormalizeBasePath(c.HTTP.BasePath); base != "" && !validBasePath(base) {
 		add("http.base_path: %q is not a plain URL path prefix (want e.g. \"/gologs\" or \"/logs/gologs\", no trailing slash, no \".\"/\"..\" segments)", c.HTTP.BasePath)
 	}
-	if t := strings.TrimSpace(c.HTTP.MetricsToken); t != "" && len(t) < 16 {
-		add("http.metrics_token: must be at least 16 characters when set (or leave it empty to keep /metrics open)")
+	if t := strings.TrimSpace(c.HTTP.MetricsToken); t != "" {
+		if len(t) < 16 {
+			add("http.metrics_token: must be at least 16 characters when set (or leave it empty to keep /metrics open)")
+		} else if !c.Dev && isWeakSecret(t) {
+			add("http.metrics_token: placeholder or weak token is rejected in production")
+		}
 	}
 
 	// Relational database: every role uses it (metadata, auth, catalog, hot
@@ -167,6 +277,22 @@ func (c *Config) Validate() error {
 		add("database.max_idle_conns (%d) must not exceed max_open_conns (%d) (legacy alias mysql)",
 			db.MaxIdleConns, db.MaxOpenConns)
 	}
+	if !c.Dev {
+		for _, pass := range dsnPasswords(db.DSN) {
+			if isWeakSecret(pass) {
+				add("database.dsn: placeholder or default MySQL/PostgreSQL password is rejected in production; use a real credential or dev: true/--dev")
+				break
+			}
+		}
+		if strings.TrimSpace(db.DDLDSN) != "" {
+			for _, pass := range dsnPasswords(db.DDLDSN) {
+				if isWeakSecret(pass) {
+					add("database.ddl_dsn: placeholder or default password is rejected in production")
+					break
+				}
+			}
+		}
+	}
 
 	// Redis: the DurableBuffer / leases / quota / Live Tail all need it.
 	if len(c.Redis.Addrs) == 0 {
@@ -182,6 +308,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Redis.PoolSize < 0 {
 		add("redis.pool_size: must not be negative")
+	}
+	if !c.Dev && c.Redis.Password != "" && isWeakSecret(c.Redis.Password) {
+		add("redis.password: placeholder or weak password is rejected in production")
 	}
 
 	// Object storage: storage.type selects the backend of the segments
@@ -214,6 +343,17 @@ func (c *Config) Validate() error {
 	// production).
 	if c.S3.InsecureSkipVerify && !c.S3.UseSSL {
 		add("s3.insecure_skip_verify: requires s3.use_ssl (it only applies to an https endpoint)")
+	}
+	if !c.Dev && c.S3.InsecureSkipVerify {
+		add("s3.insecure_skip_verify: rejected in production; use --dev / dev: true / GOLOG_DEV=true for development only")
+	}
+	if !c.Dev && c.Storage.IsS3() {
+		if isWeakSecret(c.S3.AccessKey) {
+			add("s3.access_key: placeholder or default credential is rejected in production; use GOLOG_S3_ACCESS_KEY")
+		}
+		if isWeakSecret(c.S3.SecretKey) {
+			add("s3.secret_key: placeholder or default credential is rejected in production; use GOLOG_S3_SECRET_KEY")
+		}
 	}
 	if c.S3.MaxRetries < 0 {
 		add("s3.max_retries: must not be negative")
@@ -529,6 +669,8 @@ func (c *Config) Validate() error {
 	if c.Roles.Has(RoleQuery) {
 		if len(c.Query.CursorSecret) < 16 {
 			add("query.cursor_secret: required for the query role and must be at least 16 characters (or GOLOG_CURSOR_SECRET)")
+		} else if !c.Dev && isWeakSecret(c.Query.CursorSecret) {
+			add("query.cursor_secret: placeholder or weak secret is rejected in production; generate one or use GOLOG_CURSOR_SECRET")
 		}
 	}
 	if c.Query.Concurrency < 1 {
@@ -668,8 +810,10 @@ func (c *Config) validateMCP(add func(string, ...any)) {
 	if m.MaxResultBytes > 0 && m.MaxResultBytes < 1024 {
 		add("query.mcp.max_result_bytes: must be >= 1024 when set, got %d", m.MaxResultBytes)
 	}
-	if m.DefaultLimit < 0 || m.DefaultLimit > MaxQueryPageLimit {
+	if m.DefaultLimit < 1 || m.DefaultLimit > MaxQueryPageLimit {
 		add("query.mcp.default_limit: must be in [1,%d], got %d", MaxQueryPageLimit, m.DefaultLimit)
+	} else if m.Enabled && c.Query.MaxLimit > 0 && m.DefaultLimit > c.Query.MaxLimit {
+		add("query.mcp.default_limit: must not exceed query.max_limit (%d), got %d", c.Query.MaxLimit, m.DefaultLimit)
 	}
 	if m.RateLimitPerMin < 0 {
 		add("query.mcp.rate_limit_per_min: must not be negative (0 disables the limit)")
@@ -707,8 +851,8 @@ func (c *Config) validateMCP(add func(string, ...any)) {
 			add("query.mcp.tokens[%d]: set only one of token and token_file", i)
 		case len(token) < MinMCPTokenLen:
 			add("query.mcp.tokens[%d].token: must be at least %d characters (it grants read access to the token scope)", i, MinMCPTokenLen)
-		case strings.Contains(strings.ToLower(token), placeholderMarker):
-			add("query.mcp.tokens[%d].token: still contains the example placeholder; generate a real token", i)
+		case !c.Dev && isWeakSecret(token):
+			add("query.mcp.tokens[%d].token: placeholder or weak token is rejected in production; generate a real token", i)
 		}
 		if token != "" {
 			if seenTokens[token] {
@@ -720,6 +864,16 @@ func (c *Config) validateMCP(add func(string, ...any)) {
 			add("query.mcp.tokens[%d] (%q): apps and services are both empty; set at least one (apps: [\"*\"] for every service)", i, name)
 		}
 	}
+}
+
+// containsToken reports whether list contains s.
+func containsToken(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
 }
 
 // hasURLPath reports whether origin carries a path, query or fragment.

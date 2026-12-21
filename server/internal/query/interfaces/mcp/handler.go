@@ -159,11 +159,17 @@ func New(cfg Config, deps Deps) (*Handler, error) {
 	if cfg.MaxLimit == 0 {
 		cfg.MaxLimit = queryhttp.DefaultMaxLimit
 	}
+	if cfg.MaxLimit > queryhttp.DefaultMaxLimit {
+		cfg.MaxLimit = queryhttp.DefaultMaxLimit
+	}
 	if cfg.DefaultLimit < 0 {
 		return nil, fmt.Errorf("query/mcp: DefaultLimit must be >= 0, got %d", cfg.DefaultLimit)
 	}
 	if cfg.DefaultLimit == 0 {
 		cfg.DefaultLimit = DefaultLimit
+	}
+	if cfg.DefaultLimit > cfg.MaxLimit {
+		return nil, fmt.Errorf("query/mcp: DefaultLimit must be in [1,%d], got %d", cfg.MaxLimit, cfg.DefaultLimit)
 	}
 	if cfg.MaxResultBytes < 0 {
 		return nil, fmt.Errorf("query/mcp: MaxResultBytes must be >= 0, got %d", cfg.MaxResultBytes)

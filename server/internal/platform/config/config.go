@@ -181,6 +181,10 @@ func (s Storage) IsLocal() bool {
 // Config is the whole golog-server configuration. See deploy/golog.example.yaml
 // for a documented example and docs/operations.md for the reference.
 type Config struct {
+	// Dev explicitly selects development mode. Production is the default:
+	// Validate rejects placeholder/weak credentials, http.auth_disabled and
+	// s3.insecure_skip_verify unless Dev is true (--dev, dev: true or GOLOG_DEV).
+	Dev       bool      `yaml:"dev"`
 	Roles     Roles     `yaml:"roles"`
 	Node      Node      `yaml:"node"`
 	HTTP      HTTP      `yaml:"http"`
@@ -198,6 +202,11 @@ type Config struct {
 	Compactor Compactor `yaml:"compactor"`
 	Query     Query     `yaml:"query"`
 	Logging   Logging   `yaml:"logging"`
+
+	// validated records that Validate ran on this configuration (a loaded
+	// production config). It lets the composition root distinguish a validated
+	// production config from a programmatic development/test Config.
+	validated bool
 }
 
 // Node identifies this process.
@@ -241,6 +250,16 @@ type HTTP struct {
 	// ConsoleTokensFile is a file with one token per line (blank lines and
 	// lines starting with '#' are ignored). Tokens from both sources are merged.
 	ConsoleTokensFile string `yaml:"console_tokens_file"`
+	// ReadonlyConsoleTokens grant read-only access to the console/query API.
+	// Management writes (/api/v1/apps writes, retention-policies PUT and
+	// /api/v1/ops/*) still require a full ConsoleTokens credential.
+	ReadonlyConsoleTokens []string `yaml:"readonly_console_tokens"`
+	// ReadonlyConsoleTokensFile is the file counterpart of
+	// ReadonlyConsoleTokens (same format as ConsoleTokensFile).
+	ReadonlyConsoleTokensFile string `yaml:"readonly_console_tokens_file"`
+	// RateLimitPerMin bounds requests per console/query/admin token per minute
+	// (default 600; 0 disables the limiter).
+	RateLimitPerMin int `yaml:"rate_limit_per_min"`
 	// AuthDisabled disables console authentication. Development only.
 	AuthDisabled bool `yaml:"auth_disabled"`
 	// MetricsToken protects /metrics and the detailed /readyz report
@@ -935,6 +954,7 @@ func Default() Config {
 			ReadTimeout:       Duration(30 * 1e9),
 			IdleTimeout:       Duration(120 * 1e9),
 			ShutdownTimeout:   Duration(30 * 1e9),
+			RateLimitPerMin:   600,
 		},
 		MySQL: MySQL{
 			Dialect:         "mysql",
@@ -1135,28 +1155,41 @@ func Default() Config {
 // Load reads, expands, decodes and validates the YAML file at path.
 func Load(path string) (*Config, error) { return LoadWithRoles(path, nil) }
 
-// LoadWithRoles is Load with a --roles override: the file does not need a
-// non-empty roles list when the override supplies one.
-func LoadWithRoles(path string, roles []string) (*Config, error) {
+// LoadOptions are the command-line overrides applied while loading a config.
+type LoadOptions struct {
+	// Roles replaces the roles of the document when non-nil.
+	Roles []string
+	// Dev overrides the document's dev setting when non-nil (--dev / --auto-migrate).
+	Dev *bool
+}
+
+// LoadWithOptions is Load with command-line overrides.
+func LoadWithOptions(path string, opts LoadOptions) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("config: read %q: %w", path, err)
 	}
-	cfg, err := parse(data, roles)
+	cfg, err := parse(data, opts.Roles, opts.Dev)
 	if err != nil {
 		return nil, fmt.Errorf("config: %s: %w", path, err)
 	}
 	return cfg, nil
 }
 
+// LoadWithRoles is Load with a --roles override: the file does not need a
+// non-empty roles list when the override supplies one.
+func LoadWithRoles(path string, roles []string) (*Config, error) {
+	return LoadWithOptions(path, LoadOptions{Roles: roles})
+}
+
 // Parse decodes and validates a YAML configuration document. It applies
 // environment overrides (see applyEnv) after decoding and expands ${ENV}
 // references in every string value before decoding.
-func Parse(data []byte) (*Config, error) { return parse(data, nil) }
+func Parse(data []byte) (*Config, error) { return parse(data, nil, nil) }
 
-// parse is the shared implementation of Parse/LoadWithRoles. roleOverride, when
-// non-nil, replaces the roles of the document before normalisation.
-func parse(data []byte, roleOverride []string) (*Config, error) {
+// parse is the shared implementation of Parse/LoadWithRoles. roleOverride and
+// devOverride, when non-nil, override the document before validation.
+func parse(data []byte, roleOverride []string, devOverride *bool) (*Config, error) {
 	cfg := Default()
 	if len(bytes.TrimSpace(data)) > 0 {
 		var doc yaml.Node
@@ -1183,6 +1216,9 @@ func parse(data []byte, roleOverride []string) (*Config, error) {
 	}
 	if roleOverride != nil {
 		cfg.Roles = append(Roles(nil), roleOverride...)
+	}
+	if devOverride != nil {
+		cfg.Dev = *devOverride
 	}
 	if err := cfg.normalize(); err != nil {
 		return nil, err
@@ -1214,11 +1250,19 @@ func (c *Config) normalize() error {
 	if c.HTTP.ConsoleTokensFile != "" {
 		tokens, err := readTokensFile(c.HTTP.ConsoleTokensFile)
 		if err != nil {
-			return err
+			return fmt.Errorf("http.console_tokens_file: %w", err)
 		}
 		c.HTTP.ConsoleTokens = append(c.HTTP.ConsoleTokens, tokens...)
 	}
+	if c.HTTP.ReadonlyConsoleTokensFile != "" {
+		tokens, err := readTokensFile(c.HTTP.ReadonlyConsoleTokensFile)
+		if err != nil {
+			return fmt.Errorf("http.readonly_console_tokens_file: %w", err)
+		}
+		c.HTTP.ReadonlyConsoleTokens = append(c.HTTP.ReadonlyConsoleTokens, tokens...)
+	}
 	c.HTTP.ConsoleTokens = normalizeTokens(c.HTTP.ConsoleTokens)
+	c.HTTP.ReadonlyConsoleTokens = normalizeTokens(c.HTTP.ReadonlyConsoleTokens)
 	c.HTTP.BasePath = NormalizeBasePath(c.HTTP.BasePath)
 	if err := c.normalizeMCP(); err != nil {
 		return err
@@ -1372,10 +1416,27 @@ func (c *Config) normalizeMCP() error {
 }
 
 // readTokensFile reads one token per line, ignoring blank lines and comments.
+// Token files are credentials: they must be regular files and not accessible by
+// group or other users (mode 0600 recommended).
 func readTokensFile(path string) ([]string, error) {
-	data, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("config: read console_tokens_file %q: %w", path, err)
+		return nil, fmt.Errorf("config: read token file %q: %w", path, err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("config: stat token file %q: %w", path, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("config: token file %q is not a regular file", path)
+	}
+	if perm := info.Mode().Perm(); perm&0o077 != 0 {
+		return nil, fmt.Errorf("config: token file %q is accessible by group/other (mode %04o); chmod 0600 %q", path, perm, path)
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return nil, fmt.Errorf("config: read token file %q: %w", path, err)
 	}
 	var out []string
 	for _, line := range strings.Split(string(data), "\n") {

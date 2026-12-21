@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"math"
 	"strconv"
 
@@ -47,80 +48,285 @@ const (
 	reasonInvalidResource = "invalid_resource"
 )
 
+// Bounds on OTLP AnyValue nesting/widths and attribute maps. OTLP bypasses the
+// native JSON decoder, so these keep a malicious payload from turning into
+// unbounded recursion or memory amplification during translation.
+const (
+	maxOTLPNestingDepth     = 32
+	maxOTLPValueNodes       = 10_000
+	maxOTLPCollectionItems  = 1024
+	maxOTLPAttributesPerRec = 1024
+)
+
+// logResourcePlan is one validated resource group ready to be translated. It
+// holds only the resource metadata and record count, never the translated JSON
+// records, so the handler can translate and enqueue one batch at a time.
+type logResourcePlan struct {
+	rl       *logsv1.ResourceLogs
+	resource domain.Resource
+	records  int
+}
+
+// traceResourcePlan is the span counterpart of logResourcePlan.
+type traceResourcePlan struct {
+	rs       *tracev1.ResourceSpans
+	resource domain.Resource
+	records  int
+}
+
+// planLogs validates the request-level shape, enforces the record-count limit
+// before any record is marshalled and returns one plan per accepted resource.
+func planLogs(req *collectorlogs.ExportLogsServiceRequest, lim domain.Limits) ([]logResourcePlan, map[string]int, *domain.ProtocolError) {
+	if req == nil || len(req.GetResourceLogs()) == 0 {
+		return nil, nil, domain.BadRequest(domain.CodeMissingResource, "OTLP request has no resourceLogs")
+	}
+	maxRecords := lim.WithDefaults().MaxRecordsPerBatch
+	total := 0
+	counts := make([]int, len(req.GetResourceLogs()))
+	for i, rl := range req.GetResourceLogs() {
+		n := 0
+		for _, sl := range rl.GetScopeLogs() {
+			n += len(sl.GetLogRecords())
+		}
+		counts[i] = n
+		total += n
+		if n > maxRecords || total > maxRecords {
+			return nil, nil, domain.TooLarge(domain.CodeBatchTooLarge,
+				"OTLP logs export has %d records in one request/resource, limit is %d", total, maxRecords)
+		}
+	}
+	plans := make([]logResourcePlan, 0, len(req.GetResourceLogs()))
+	var rejected map[string]int
+	for i, rl := range req.GetResourceLogs() {
+		attrs := rl.GetResource().GetAttributes()
+		if err := validateOTLPAttributes("resource", attrs); err != nil {
+			return nil, rejected, domain.BadRequest(domain.CodeInvalidEncoding, "%v", err)
+		}
+		res, reason := translateResource(attrs, lim)
+		if reason != "" {
+			if counts[i] > 0 {
+				if rejected == nil {
+					rejected = make(map[string]int, 2)
+				}
+				rejected[reason] += counts[i]
+			}
+			continue
+		}
+		plans = append(plans, logResourcePlan{rl: rl, resource: res, records: counts[i]})
+	}
+	return plans, rejected, nil
+}
+
+// planTraces is the span counterpart of planLogs.
+func planTraces(req *collectortrace.ExportTraceServiceRequest, lim domain.Limits) ([]traceResourcePlan, map[string]int, *domain.ProtocolError) {
+	if req == nil || len(req.GetResourceSpans()) == 0 {
+		return nil, nil, domain.BadRequest(domain.CodeMissingResource, "OTLP request has no resourceSpans")
+	}
+	maxRecords := lim.WithDefaults().MaxRecordsPerBatch
+	total := 0
+	counts := make([]int, len(req.GetResourceSpans()))
+	for i, rs := range req.GetResourceSpans() {
+		n := 0
+		for _, ss := range rs.GetScopeSpans() {
+			n += len(ss.GetSpans())
+		}
+		counts[i] = n
+		total += n
+		if n > maxRecords || total > maxRecords {
+			return nil, nil, domain.TooLarge(domain.CodeBatchTooLarge,
+				"OTLP traces export has %d records in one request/resource, limit is %d", total, maxRecords)
+		}
+	}
+	plans := make([]traceResourcePlan, 0, len(req.GetResourceSpans()))
+	var rejected map[string]int
+	for i, rs := range req.GetResourceSpans() {
+		attrs := rs.GetResource().GetAttributes()
+		if err := validateOTLPAttributes("resource", attrs); err != nil {
+			return nil, rejected, domain.BadRequest(domain.CodeInvalidEncoding, "%v", err)
+		}
+		res, reason := translateResource(attrs, lim)
+		if reason != "" {
+			if counts[i] > 0 {
+				if rejected == nil {
+					rejected = make(map[string]int, 2)
+				}
+				rejected[reason] += counts[i]
+			}
+			continue
+		}
+		plans = append(plans, traceResourcePlan{rs: rs, resource: res, records: counts[i]})
+	}
+	return plans, rejected, nil
+}
+
+// translateLogPlan translates one planned resource group into a native batch.
+func translateLogPlan(p logResourcePlan) (*domain.LogBatch, *domain.ProtocolError) {
+	records := make([]json.RawMessage, 0, p.records)
+	for _, sl := range p.rl.GetScopeLogs() {
+		for _, lr := range sl.GetLogRecords() {
+			if err := validateLogRecordShape(lr); err != nil {
+				return nil, domain.BadRequest(domain.CodeInvalidEncoding, "%v", err)
+			}
+			raw, err := json.Marshal(translateLogRecord(lr))
+			if err != nil {
+				return nil, domain.BadRequest(domain.CodeInvalidEncoding,
+					"translating OTLP log record: %v", err)
+			}
+			records = append(records, raw)
+		}
+	}
+	return &domain.LogBatch{Version: 1, Resource: p.resource, Records: records}, nil
+}
+
+// translateTracePlan translates one planned resource group into a native span
+// batch.
+func translateTracePlan(p traceResourcePlan) (*domain.SpanBatch, *domain.ProtocolError) {
+	records := make([]json.RawMessage, 0, p.records)
+	for _, ss := range p.rs.GetScopeSpans() {
+		for _, sp := range ss.GetSpans() {
+			if err := validateSpanShape(sp); err != nil {
+				return nil, domain.BadRequest(domain.CodeInvalidEncoding, "%v", err)
+			}
+			raw, err := json.Marshal(translateSpan(sp))
+			if err != nil {
+				return nil, domain.BadRequest(domain.CodeInvalidEncoding,
+					"translating OTLP span: %v", err)
+			}
+			records = append(records, raw)
+		}
+	}
+	return &domain.SpanBatch{Version: 1, Resource: p.resource, Records: records}, nil
+}
+
 // TranslateLogs converts one OTLP logs export into native log batches: one
 // batch per target service, so an OTLP request carrying several resources stays
 // split by service. Records of a resource without a usable `service.name` are
 // reported as rejected, keyed by reason (docs/protocol.md §8).
+//
+// The HTTP handler uses planLogs/translateLogPlan to process and enqueue one
+// batch at a time; TranslateLogs is the compatible collecting form for callers
+// that need the whole result (tests and small tools).
 func TranslateLogs(req *collectorlogs.ExportLogsServiceRequest, lim domain.Limits) (batches []*domain.LogBatch, rejected map[string]int, perr *domain.ProtocolError) {
-	if req == nil || len(req.GetResourceLogs()) == 0 {
-		return nil, nil, domain.BadRequest(domain.CodeMissingResource, "OTLP request has no resourceLogs")
+	plans, rejected, perr := planLogs(req, lim)
+	if perr != nil {
+		return nil, rejected, perr
 	}
-	for _, rl := range req.GetResourceLogs() {
-		res, reason := translateResource(rl.GetResource().GetAttributes(), lim)
-		if reason != "" {
-			n := 0
-			for _, sl := range rl.GetScopeLogs() {
-				n += len(sl.GetLogRecords())
-			}
-			if n > 0 {
-				if rejected == nil {
-					rejected = make(map[string]int, 2)
-				}
-				rejected[reason] += n
-			}
-			continue
+	batches = make([]*domain.LogBatch, 0, len(plans))
+	for _, p := range plans {
+		b, perr := translateLogPlan(p)
+		if perr != nil {
+			return nil, rejected, perr
 		}
-		records := make([]json.RawMessage, 0, 8)
-		for _, sl := range rl.GetScopeLogs() {
-			for _, lr := range sl.GetLogRecords() {
-				raw, err := json.Marshal(translateLogRecord(lr))
-				if err != nil {
-					return nil, rejected, domain.BadRequest(domain.CodeInvalidEncoding,
-						"translating OTLP log record: %v", err)
-				}
-				records = append(records, raw)
-			}
-		}
-		batches = append(batches, &domain.LogBatch{Version: 1, Resource: res, Records: records})
+		batches = append(batches, b)
 	}
 	return batches, rejected, nil
 }
 
 // TranslateTraces converts one OTLP traces export into native span batches, one
-// per target service.
+// per target service. The HTTP handler uses planTraces/translateTracePlan for
+// streamed per-batch processing.
 func TranslateTraces(req *collectortrace.ExportTraceServiceRequest, lim domain.Limits) (batches []*domain.SpanBatch, rejected map[string]int, perr *domain.ProtocolError) {
-	if req == nil || len(req.GetResourceSpans()) == 0 {
-		return nil, nil, domain.BadRequest(domain.CodeMissingResource, "OTLP request has no resourceSpans")
+	plans, rejected, perr := planTraces(req, lim)
+	if perr != nil {
+		return nil, rejected, perr
 	}
-	for _, rs := range req.GetResourceSpans() {
-		res, reason := translateResource(rs.GetResource().GetAttributes(), lim)
-		if reason != "" {
-			n := 0
-			for _, ss := range rs.GetScopeSpans() {
-				n += len(ss.GetSpans())
-			}
-			if n > 0 {
-				if rejected == nil {
-					rejected = make(map[string]int, 2)
-				}
-				rejected[reason] += n
-			}
-			continue
+	batches = make([]*domain.SpanBatch, 0, len(plans))
+	for _, p := range plans {
+		b, perr := translateTracePlan(p)
+		if perr != nil {
+			return nil, rejected, perr
 		}
-		records := make([]json.RawMessage, 0, 8)
-		for _, ss := range rs.GetScopeSpans() {
-			for _, sp := range ss.GetSpans() {
-				raw, err := json.Marshal(translateSpan(sp))
-				if err != nil {
-					return nil, rejected, domain.BadRequest(domain.CodeInvalidEncoding,
-						"translating OTLP span: %v", err)
-				}
-				records = append(records, raw)
-			}
-		}
-		batches = append(batches, &domain.SpanBatch{Version: 1, Resource: res, Records: records})
+		batches = append(batches, b)
 	}
 	return batches, rejected, nil
+}
+
+// validateOTLPAttributes bounds one attribute list and rejects duplicate keys
+// (OTLP attribute maps are keyed by name; duplicates are malformed input).
+func validateOTLPAttributes(scope string, attrs []*commonv1.KeyValue) error {
+	if len(attrs) > maxOTLPAttributesPerRec {
+		return fmt.Errorf("OTLP %s has %d attributes, limit is %d", scope, len(attrs), maxOTLPAttributesPerRec)
+	}
+	seen := make(map[string]struct{}, len(attrs))
+	nodes := 0
+	for _, kv := range attrs {
+		if kv == nil {
+			continue
+		}
+		key := kv.GetKey()
+		if _, dup := seen[key]; dup {
+			return fmt.Errorf("OTLP %s has duplicate attribute key %q", scope, key)
+		}
+		seen[key] = struct{}{}
+		if err := validateAnyValue(kv.GetValue(), 1, &nodes); err != nil {
+			return fmt.Errorf("OTLP %s attribute %q: %w", scope, key, err)
+		}
+	}
+	return nil
+}
+
+func validateLogRecordShape(lr *logsv1.LogRecord) error {
+	if lr == nil {
+		return nil
+	}
+	nodes := 0
+	if err := validateAnyValue(lr.GetBody(), 1, &nodes); err != nil {
+		return fmt.Errorf("OTLP log body: %w", err)
+	}
+	return validateOTLPAttributes("log record", lr.GetAttributes())
+}
+
+func validateSpanShape(sp *tracev1.Span) error {
+	if sp == nil {
+		return nil
+	}
+	return validateOTLPAttributes("span", sp.GetAttributes())
+}
+
+// validateAnyValue walks an OTLP AnyValue with hard depth/size/node budgets.
+func validateAnyValue(v *commonv1.AnyValue, depth int, nodes *int) error {
+	if v == nil {
+		return nil
+	}
+	if depth > maxOTLPNestingDepth {
+		return fmt.Errorf("nesting depth exceeds %d", maxOTLPNestingDepth)
+	}
+	*nodes++
+	if *nodes > maxOTLPValueNodes {
+		return fmt.Errorf("value exceeds %d nodes", maxOTLPValueNodes)
+	}
+	switch val := v.GetValue().(type) {
+	case *commonv1.AnyValue_ArrayValue:
+		arr := val.ArrayValue.GetValues()
+		if len(arr) > maxOTLPCollectionItems {
+			return fmt.Errorf("array has %d items, limit is %d", len(arr), maxOTLPCollectionItems)
+		}
+		for _, e := range arr {
+			if err := validateAnyValue(e, depth+1, nodes); err != nil {
+				return err
+			}
+		}
+	case *commonv1.AnyValue_KvlistValue:
+		kvs := val.KvlistValue.GetValues()
+		if len(kvs) > maxOTLPCollectionItems {
+			return fmt.Errorf("key/value list has %d items, limit is %d", len(kvs), maxOTLPCollectionItems)
+		}
+		seen := make(map[string]struct{}, len(kvs))
+		for _, kv := range kvs {
+			if kv == nil {
+				continue
+			}
+			key := kv.GetKey()
+			if _, dup := seen[key]; dup {
+				return fmt.Errorf("key/value list has duplicate key %q", key)
+			}
+			seen[key] = struct{}{}
+			if err := validateAnyValue(kv.GetValue(), depth+1, nodes); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // translateResource maps the OTLP resource attributes onto the protocol

@@ -15,7 +15,7 @@ import (
 const minimalCollector = `
 roles: [collector]
 mysql:
-  dsn: "golog:secret@tcp(127.0.0.1:3306)/golog"
+  dsn: "golog:strong-db-pass@tcp(127.0.0.1:3306)/golog"
 redis:
   addrs: ["127.0.0.1:6379"]
 `
@@ -26,13 +26,13 @@ roles: [query]
 http:
   console_tokens: ["console-token"]
 mysql:
-  dsn: "golog:secret@tcp(127.0.0.1:3306)/golog"
+  dsn: "golog:strong-db-pass@tcp(127.0.0.1:3306)/golog"
 redis:
   addrs: ["127.0.0.1:6379"]
 s3:
   endpoint: "127.0.0.1:9000"
   bucket: "golog"
-  access_key: "AKIAEXAMPLE"
+  access_key: "AKIASTRONGKEY"
   secret_key: "s3-secret"
 query:
   cursor_secret: "0123456789abcdef0123456789abcdef"
@@ -44,7 +44,7 @@ roles: [query]
 http:
   console_tokens: ["console-token"]
 mysql:
-  dsn: "golog:secret@tcp(127.0.0.1:3306)/golog"
+  dsn: "golog:strong-db-pass@tcp(127.0.0.1:3306)/golog"
 redis:
   addrs: ["127.0.0.1:6379"]
 s3:
@@ -155,6 +155,14 @@ func TestExampleConfigParses(t *testing.T) {
 	if err != nil {
 		t.Skip("deploy/golog.example.yaml not found")
 	}
+	// The shipped example deliberately contains no usable secrets: every
+	// credential is a mandatory ${ENV} reference.
+	t.Setenv("GOLOG_MYSQL_DSN", "golog:strong-db-pass@tcp(127.0.0.1:13306)/golog?parseTime=false")
+	t.Setenv("GOLOG_S3_ACCESS_KEY", "AKIASTRONGKEY123")
+	t.Setenv("GOLOG_S3_SECRET_KEY", "s3-strong-secret-value")
+	t.Setenv("GOLOG_CONSOLE_TOKENS", "console-token-0123456789abcdef")
+	t.Setenv("GOLOG_CURSOR_SECRET", "cursor-secret-0123456789abcdef")
+	t.Setenv("GOLOG_HTTP_METRICS_TOKEN", "metrics-token-0123456789")
 	cfg, err := Parse(b)
 	require.NoError(t, err)
 	// R2 keys of the example: documented but defaulted to the safe value.
@@ -613,7 +621,7 @@ s3:
   use_ssl: %s
 `
 	// Parse validates, so the accepted combination parses cleanly...
-	cfg, err := Parse([]byte(minimalCollector + fmt.Sprintf(tail, "true")))
+	cfg, err := Parse([]byte("dev: true\n" + minimalCollector + fmt.Sprintf(tail, "true")))
 	require.NoError(t, err, "skipping verification of an https endpoint is allowed (development)")
 	require.True(t, cfg.S3.UseSSL && cfg.S3.InsecureSkipVerify)
 
@@ -625,6 +633,7 @@ s3:
 
 func TestValidationAllowsAuthDisabled(t *testing.T) {
 	cfg, err := Parse([]byte(`
+dev: true
 roles: [query]
 http:
   auth_disabled: true
@@ -652,13 +661,13 @@ func TestSecretRedaction(t *testing.T) {
 
 	// All secrets are present in the real config...
 	require.Equal(t, "s3-secret", cfg.S3.SecretKey)
-	require.Equal(t, "AKIAEXAMPLE", cfg.S3.AccessKey)
+	require.Equal(t, "AKIASTRONGKEY", cfg.S3.AccessKey)
 	require.Equal(t, "super-secret-console-token", cfg.HTTP.ConsoleTokens[0])
 	require.Equal(t, "metrics-token-0123456789", cfg.HTTP.MetricsToken)
 
 	// ...but never in the printed form.
 	printed := cfg.String()
-	for _, secret := range []string{"s3-secret", "AKIAEXAMPLE", "super-secret-console-token",
+	for _, secret := range []string{"s3-secret", "AKIASTRONGKEY", "super-secret-console-token",
 		"metrics-token-0123456789", "0123456789abcdef0123456789abcdef", "secret@"} {
 		require.NotContains(t, printed, secret, "printed config must not contain %q:\n%s", secret, printed)
 	}
@@ -683,10 +692,10 @@ func TestMaskDSN(t *testing.T) {
 	cases := []struct {
 		in, want string
 	}{
-		{"golog:secret@tcp(127.0.0.1:3306)/golog", "golog:" + RedactedString + "@tcp(127.0.0.1:3306)/golog"},
+		{"golog:strong-db-pass@tcp(127.0.0.1:3306)/golog", "golog:" + RedactedString + "@tcp(127.0.0.1:3306)/golog"},
 		{"user@tcp(h:1)/db", "user@tcp(h:1)/db"},
 		{"", ""},
-		{"golog:secret@tcp(h:1)/db?parseTime=false&password=abc", "golog:" + RedactedString + "@tcp(h:1)/db?parseTime=false&password=" + RedactedString},
+		{"golog:strong-db-pass@tcp(h:1)/db?parseTime=false&password=abc", "golog:" + RedactedString + "@tcp(h:1)/db?parseTime=false&password=" + RedactedString},
 		// M1: no user password, but a password-like query parameter (and a TLS
 		// key path) must still be masked.
 		{"user@tcp(h:1)/db?password=abc", "user@tcp(h:1)/db?password=" + RedactedString},
@@ -1012,13 +1021,13 @@ roles: [query]
 http:
   console_tokens: ["console-token"]
 mysql:
-  dsn: "golog:secret@tcp(127.0.0.1:3306)/golog"
+  dsn: "golog:strong-db-pass@tcp(127.0.0.1:3306)/golog"
 redis:
   addrs: ["127.0.0.1:6379"]
 s3:
   endpoint: "127.0.0.1:9000"
   bucket: "golog"
-  access_key: "AKIAEXAMPLE"
+  access_key: "AKIASTRONGKEY"
   secret_key: "s3-secret"
   max_idle_conns_per_host: 200
 query:
@@ -1212,4 +1221,169 @@ func TestInsecureWarnings(t *testing.T) {
 	require.Contains(t, w, "cursor_secret")
 	require.Contains(t, w, "auth_disabled")
 	require.NotContains(t, w, "metrics_token")
+}
+
+// TestProductionRejectsWeakAndUnsafeSettings covers the P0/P1 hardening:
+// production is the default and placeholders, default passwords, auth_disabled
+// and insecure_skip_verify must fail validation unless dev mode is explicit.
+func TestProductionRejectsWeakAndUnsafeSettings(t *testing.T) {
+	base := func() *Config {
+		cfg, err := Parse([]byte(minimalQuery))
+		require.NoError(t, err)
+		return cfg
+	}
+	cases := []struct {
+		name string
+		doc  string
+		want string
+	}{
+		{
+			name: "placeholder console token",
+			doc:  strings.Replace(minimalQuery, `"console-token"`, `"dev-console-token-change-me"`, 1),
+			want: "http.console_tokens[0]",
+		},
+		{
+			name: "placeholder MCP token",
+			doc:  strings.Replace(mcpQueryDoc, `"mcp-token-0123456789abcdef"`, `"replace-with-a-real-16+-char-token"`, 1),
+			want: "query.mcp.tokens[0].token",
+		},
+		{
+			name: "weak default db password",
+			doc:  strings.Replace(minimalQuery, "golog:strong-db-pass@", "root:golog@", 1),
+			want: "database.dsn",
+		},
+		{
+			name: "gologsecret s3 key",
+			doc:  strings.Replace(minimalQuery, `secret_key: "s3-secret"`, `secret_key: "gologsecret"`, 1),
+			want: "s3.secret_key",
+		},
+		{
+			name: "placeholder cursor secret",
+			doc:  strings.Replace(minimalQuery, `cursor_secret: "0123456789abcdef0123456789abcdef"`, `cursor_secret: "dev-cursor-secret-change-me-0123456789"`, 1),
+			want: "query.cursor_secret",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Parse([]byte(tc.doc))
+			require.Error(t, err)
+			require.Contains(t, err.Error(), tc.want)
+		})
+	}
+
+	// auth_disabled is rejected in production.
+	docDisabled := strings.Replace(minimalQuery, "  console_tokens: [\"console-token\"]", "  console_tokens: [\"console-token\"]\n  auth_disabled: true", 1)
+	_, err := Parse([]byte(docDisabled))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "http.auth_disabled")
+
+	// insecure_skip_verify is rejected in production even on https.
+	docInsecure := minimalQuery
+	// replace the s3 block with an https endpoint that skips verification
+	docInsecure = strings.Replace(docInsecure, `  endpoint: "127.0.0.1:9000"`, "  endpoint: \"127.0.0.1:9000\"\n  use_ssl: true\n  insecure_skip_verify: true", 1)
+	_, err = Parse([]byte(docInsecure))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "s3.insecure_skip_verify")
+
+	// Explicit dev mode accepts the same development-only settings with warnings.
+	devCfg := base()
+	devCfg.Dev = true
+	devCfg.HTTP.ConsoleTokens = []string{"dev-console-token-change-me"}
+	devCfg.HTTP.AuthDisabled = true
+	devCfg.S3.UseSSL = true
+	devCfg.S3.InsecureSkipVerify = true
+	devCfg.Query.CursorSecret = "dev-cursor-secret-change-me-0123456789"
+	require.NoError(t, devCfg.Validate())
+	require.NotEmpty(t, devCfg.InsecureWarnings())
+}
+
+// TestDevOverrideViaLoadOptions mirrors the --dev / GOLOG_DEV plumbing.
+func TestDevOverrideViaLoadOptions(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "golog.yaml")
+	doc := `
+dev: false
+roles: [query]
+http:
+  auth_disabled: true
+mysql:
+  dsn: "golog:strong-db-pass@tcp(127.0.0.1:3306)/golog"
+redis:
+  addrs: ["127.0.0.1:6379"]
+s3:
+  endpoint: "127.0.0.1:9000"
+  bucket: "golog"
+  access_key: "AKIASTRONGKEY123"
+  secret_key: "s3-strong-secret"
+query:
+  cursor_secret: "0123456789abcdef0123456789abcdef"
+`
+	require.NoError(t, os.WriteFile(path, []byte(doc), 0o600))
+	_, err := Load(path)
+	require.Error(t, err, "production mode rejects auth_disabled")
+	dev := true
+	cfg, err := LoadWithOptions(path, LoadOptions{Dev: &dev})
+	require.NoError(t, err)
+	require.True(t, cfg.Dev)
+	require.True(t, cfg.HTTP.AuthDisabled)
+}
+
+func TestReadonlyConsoleTokens(t *testing.T) {
+	doc := strings.Replace(minimalQuery, "  console_tokens: [\"console-token\"]", "  console_tokens: [\"admin-token-0123456789\"]\n  readonly_console_tokens: [\"readonly-token-0123456789\"]", 1)
+	cfg, err := Parse([]byte(doc))
+	require.NoError(t, err)
+	require.Equal(t, []string{"admin-token-0123456789"}, cfg.HTTP.ConsoleTokens)
+	require.Equal(t, []string{"readonly-token-0123456789"}, cfg.HTTP.ReadonlyConsoleTokens)
+	red := cfg.Redacted()
+	require.Equal(t, []string{RedactedString}, red.HTTP.ReadonlyConsoleTokens)
+	require.NotContains(t, red.String(), "readonly-token-0123456789")
+
+	// A read-only token duplicating an admin token is rejected.
+	dup := strings.Replace(doc, "readonly-token-0123456789", "admin-token-0123456789", 1)
+	_, err = Parse([]byte(dup))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "readonly_console_tokens")
+
+	// Short read-only tokens are rejected.
+	short := strings.Replace(doc, "readonly-token-0123456789", "short", 1)
+	_, err = Parse([]byte(short))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "readonly_console_tokens[0]")
+}
+
+func TestTokenFilePermissionsRejected(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "tokens.txt")
+	require.NoError(t, os.WriteFile(path, []byte("console-token-0123456789\n"), 0o644))
+	doc := fmt.Sprintf(`
+roles: [collector]
+http:
+  console_tokens_file: %q
+mysql:
+  dsn: "u:p@tcp(127.0.0.1:3306)/db"
+redis:
+  addrs: ["127.0.0.1:6379"]
+`, path)
+	_, err := Parse([]byte(doc))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "accessible by group/other")
+
+	require.NoError(t, os.Chmod(path, 0o600))
+	cfg, err := Parse([]byte(doc))
+	require.NoError(t, err)
+	require.Equal(t, []string{"console-token-0123456789"}, cfg.HTTP.ConsoleTokens)
+}
+
+func TestLocalExampleConfigParsesInDev(t *testing.T) {
+	b, err := os.ReadFile("../../../../deploy/golog.local.example.yaml")
+	if err != nil {
+		t.Skip("deploy/golog.local.example.yaml not found")
+	}
+	t.Setenv("GOLOG_MYSQL_DSN", "golog:strong-db-pass@tcp(127.0.0.1:13306)/golog?parseTime=false")
+	t.Setenv("GOLOG_CONSOLE_TOKENS", "console-token-0123456789abcdef")
+	t.Setenv("GOLOG_CURSOR_SECRET", "cursor-secret-0123456789abcdef")
+	cfg, err := Parse(b)
+	require.NoError(t, err)
+	require.True(t, cfg.Dev, "the local example is explicitly development only")
+	require.True(t, cfg.Storage.IsLocal())
 }

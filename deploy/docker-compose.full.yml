@@ -3,10 +3,12 @@
 #   docker compose -f deploy/docker-compose.full.yml up -d --build
 #   curl http://127.0.0.1:8080/readyz
 #
-# The server runs with --roles all --auto-migrate (development only: it creates
-# the tables itself; production tables are pre-created by the DBA, see
-# docs/operations.md). Secrets are injected through the GOLOG_* environment
-# overrides so the mounted configuration file stays secret-free.
+# DEVELOPMENT ONLY. The server runs with --dev --roles all --auto-migrate (it
+# creates the tables itself; production tables are pre-created by the DBA, see
+# docs/operations.md). No public default secrets are shipped: export
+# MYSQL_ROOT_PASSWORD, GOLOG_CONSOLE_TOKENS, GOLOG_CURSOR_SECRET,
+# GOLOG_HTTP_METRICS_TOKEN, GOLOG_S3_ACCESS_KEY and GOLOG_S3_SECRET_KEY before
+# `docker compose up`.
 name: golog-full
 
 services:
@@ -21,13 +23,13 @@ services:
       - --collation-server=utf8mb4_bin
       - --skip-log-bin
     environment:
-      MYSQL_ROOT_PASSWORD: golog
+      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD}"
       MYSQL_DATABASE: golog
     ports: ["127.0.0.1:13306:3306"]
     volumes:
       - mysql-data:/var/lib/mysql
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-pgolog"]
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\""]
       interval: 3s
       timeout: 3s
       retries: 40
@@ -58,18 +60,20 @@ services:
       dockerfile: deploy/Dockerfile
       args:
         VERSION: dev
-    command: ["--config", "/etc/golog/golog.yaml", "--roles", "all", "--auto-migrate"]
+    command: ["--config", "/etc/golog/golog.yaml", "--dev", "--roles", "all", "--auto-migrate"]
     environment:
       # Endpoint overrides for the compose network; the mounted example file
-      # points at the host-published ports instead.
-      GOLOG_MYSQL_DSN: "root:golog@tcp(mysql:3306)/golog?parseTime=false"
+      # points at the host-published ports instead. All credentials are required
+      # from the caller environment (no public defaults).
+      GOLOG_MYSQL_DSN: "root:${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD}@tcp(mysql:3306)/golog?parseTime=false"
       GOLOG_REDIS_ADDRS: "redis:6379"
       GOLOG_S3_ENDPOINT: "s3mock:9090"
-      GOLOG_S3_ACCESS_KEY: "golog"
-      GOLOG_S3_SECRET_KEY: "gologsecret"
+      GOLOG_S3_ACCESS_KEY: "${GOLOG_S3_ACCESS_KEY:?set GOLOG_S3_ACCESS_KEY}"
+      GOLOG_S3_SECRET_KEY: "${GOLOG_S3_SECRET_KEY:?set GOLOG_S3_SECRET_KEY}"
       GOLOG_S3_BUCKET: "golog"
-      GOLOG_CONSOLE_TOKENS: "dev-console-token-change-me"
-      GOLOG_CURSOR_SECRET: "dev-cursor-secret-change-me-0123456789"
+      GOLOG_CONSOLE_TOKENS: "${GOLOG_CONSOLE_TOKENS:?set GOLOG_CONSOLE_TOKENS}"
+      GOLOG_CURSOR_SECRET: "${GOLOG_CURSOR_SECRET:?set GOLOG_CURSOR_SECRET}"
+      GOLOG_HTTP_METRICS_TOKEN: "${GOLOG_HTTP_METRICS_TOKEN:?set GOLOG_HTTP_METRICS_TOKEN}"
       GOLOG_LOG_LEVEL: "info"
     volumes:
       - ./golog.example.yaml:/etc/golog/golog.yaml:ro

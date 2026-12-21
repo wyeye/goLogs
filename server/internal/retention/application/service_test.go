@@ -1,8 +1,10 @@
 package application
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -305,4 +307,23 @@ func TestHotLevelKeepsLastGoodOnResolverError(t *testing.T) {
 	calls := resolver.callCount()
 	require.Equal(t, kernel.LevelWarn, p.HotMinLevel(ctx, 0, "never-seen"))
 	require.Equal(t, calls, resolver.callCount(), "the fallback is cached briefly, not for the full TTL")
+}
+
+// TestServiceReplaceAuditLog checks that Replace emits a structured audit log.
+func TestServiceReplaceAuditLog(t *testing.T) {
+	var buf bytes.Buffer
+	repo := newFakePolicyRepo()
+	svc, err := NewService(ServiceConfig{
+		Clock:  kernel.NewFakeClock(time.Date(2025, 3, 1, 10, 0, 0, 0, time.UTC)),
+		Logger: slog.New(slog.NewJSONHandler(&buf, nil)),
+	}, repo)
+	require.NoError(t, err)
+	_, err = svc.Replace(context.Background(), []domain.RetentionPolicy{
+		{AppID: 7, Service: "order-svc", HotDays: 15, ColdDays: 180, HotMinLevel: kernel.LevelWarn},
+	})
+	require.NoError(t, err)
+	out := buf.String()
+	require.Contains(t, out, "retention policies replaced")
+	require.Contains(t, out, `"policy_count":1`)
+	require.Contains(t, out, `"service":"order-svc"`)
 }

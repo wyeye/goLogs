@@ -9,7 +9,7 @@
 #   docker build -f deploy/Dockerfile -t golog-server:dev .
 ARG NODE_VERSION=24
 ARG GO_VERSION=1.26
-ARG ALPINE_VERSION=3.20
+ARG ALPINE_VERSION=3.22
 
 FROM node:${NODE_VERSION}-alpine AS web
 # URL prefix the UI is built for; must match http.base_path of the server

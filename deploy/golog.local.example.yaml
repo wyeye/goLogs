@@ -16,6 +16,10 @@
 # copy of <dir>/data/ under the same keys (then set storage.type: s3 and fill in
 # the s3 section from deploy/golog.example.yaml).
 
+# EXPLICITLY DEVELOPMENT ONLY: dev: true relaxes the production secret checks.
+# Secrets are still mandatory env references so no usable credential is shipped.
+dev: true
+
 # Every role in one process: required by storage.type: local (docs/operations.md
 # §2.3). A multi-process deployment must use storage.type: s3.
 roles: all
@@ -25,19 +29,22 @@ http:
   # Serve everything under a prefix, e.g. "/gologs" (docs/operations.md §2.4).
   # Build the UI with the same prefix: GOLOG_WEB_BASE=/gologs/.
   base_path: ""
-  # Console/query API tokens; each at least 12 characters. Prefer
-  # GOLOG_CONSOLE_TOKENS in production.
-  console_tokens: ["dev-console-token-change-me"]
+  # Console/query API tokens; set via GOLOG_CONSOLE_TOKENS (comma separated)
+  # or a mounted token file. No default token is shipped.
+  console_tokens: []
+  # Optional read-only tokens (GET/query only) via GOLOG_READONLY_CONSOLE_TOKENS.
+  readonly_console_tokens: []
   # Keep 0: Live Tail is an SSE stream.
   write_timeout: 0
-  # Protects /metrics and the detailed /readyz (>= 16 characters).
+  # Development only: /metrics and /readyz stay open without a token.
   metrics_token: ""
 
 mysql:
   # The application account needs DML rights only; the static tables are
   # pre-created by the DBA (docs/storage.md §4.2). Development:
   # `golog-server --auto-migrate` creates them (and the upcoming day tables).
-  dsn: "root:golog@tcp(127.0.0.1:13306)/golog?parseTime=false"
+  # Mandatory env reference; no default credentials are shipped.
+  dsn: "${GOLOG_MYSQL_DSN}"
   dialect: mysql
 
 redis:
@@ -66,7 +73,8 @@ retention:
 query:
   # Signs the pagination cursors; must stay identical across restarts (and
   # across query nodes in a multi-node deployment).
-  cursor_secret: "dev-cursor-secret-change-me-0123456789"
+  # Mandatory env reference; generate with e.g. `openssl rand -hex 32`.
+  cursor_secret: "${GOLOG_CURSOR_SECRET}"
 
 logging:
   level: info

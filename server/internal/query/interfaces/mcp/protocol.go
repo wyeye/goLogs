@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 
@@ -22,6 +23,14 @@ const (
 	codeMethodNotFound = -32601
 	codeInvalidParams  = -32602
 	codeInternalError  = -32603
+	codeRateLimited    = -32000
+)
+
+// Transport bounds: a batch may carry at most maxBatchItems requests and the
+// whole response may not exceed maxBatchResponseBytes.
+const (
+	maxBatchItems         = 20
+	maxBatchResponseBytes = 1 << 20
 )
 
 // rpcRequest is one JSON-RPC request or notification.
@@ -65,10 +74,23 @@ func (h *Handler) handle(ctx context.Context, body []byte) (json.RawMessage, boo
 		if len(raws) == 0 {
 			return mustMarshal(h.errorResponse(nil, codeInvalidRequest, "an empty batch is not a valid request", nil)), true
 		}
+		if len(raws) > maxBatchItems {
+			return mustMarshal(h.errorResponse(nil, codeInvalidRequest,
+				fmt.Sprintf("batch has %d requests, limit is %d", len(raws), maxBatchItems), nil)), true
+		}
 		out := make([]json.RawMessage, 0, len(raws))
+		totalBytes := 2 // '[' and ']'
 		for _, raw := range raws {
 			resp, ok := h.handleOne(ctx, raw)
 			if ok {
+				totalBytes += len(resp)
+				if len(out) > 0 {
+					totalBytes++ // comma
+				}
+				if totalBytes > maxBatchResponseBytes {
+					return mustMarshal(h.errorResponse(nil, codeInternalError,
+						fmt.Sprintf("batch response exceeds %d bytes", maxBatchResponseBytes), nil)), true
+				}
 				out = append(out, resp)
 			}
 		}
@@ -84,10 +106,30 @@ func (h *Handler) handle(ctx context.Context, body []byte) (json.RawMessage, boo
 func (h *Handler) handleOne(ctx context.Context, raw json.RawMessage) (json.RawMessage, bool) {
 	var req rpcRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
+		// Valid JSON with a field of the wrong type (jsonrpc/method number,
+		// object, array, ...) is a structurally invalid request (-32600), not a
+		// JSON syntax error (-32700).
+		var typeErr *json.UnmarshalTypeError
+		if errors.As(err, &typeErr) {
+			return mustMarshal(h.errorResponse(nil, codeInvalidRequest, "invalid JSON-RPC request: "+err.Error(), nil)), true
+		}
 		return mustMarshal(h.errorResponse(nil, codeParseError, "invalid JSON: "+err.Error(), nil)), true
 	}
 	if req.JSONRPC != "2.0" || req.Method == "" {
 		return mustMarshal(h.errorResponse(req.ID, codeInvalidRequest, `not a JSON-RPC 2.0 request (want jsonrpc:"2.0" and a method)`, nil)), true
+	}
+	// Rate-limit every JSON-RPC method, not only tools/call (which keeps its
+	// tool-result RATE_LIMITED response so agents see the page error envelope).
+	if req.Method != "tools/call" {
+		principal, _ := scope.PrincipalFrom(ctx)
+		if retry, ok := h.limits.allow(principal.Name, h.cfg.Clock.Now()); !ok {
+			if req.isNotification() {
+				return nil, false
+			}
+			return mustMarshal(h.errorResponse(req.ID, codeRateLimited,
+				"the MCP token reached query.mcp.rate_limit_per_min; retry shortly",
+				map[string]any{"retry_after_seconds": retry, "limit_per_min": h.cfg.RateLimitPerMin})), true
+		}
 	}
 	switch req.Method {
 	case "initialize":

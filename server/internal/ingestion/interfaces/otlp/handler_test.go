@@ -583,3 +583,93 @@ func TestSplitBytes(t *testing.T) {
 	require.EqualValues(t, 10, shares[0]+shares[1]+shares[2])
 	require.Equal(t, []int64{0, 0}, splitBytes(0, []int{1, 1}))
 }
+
+// TestServeLogsRecordCountLimitBeforeTranslation covers the P0 OOM guard: a
+// request whose total/per-resource record count exceeds MaxRecordsPerBatch is
+// rejected with 413 before any record is translated/marshalled or enqueued.
+func TestServeLogsRecordCountLimitBeforeTranslation(t *testing.T) {
+	e := newEnvWith(t, func(c *application.Config) { c.Limits.MaxRecordsPerBatch = 2 }, nil)
+
+	// Three records in one resource -> 413.
+	body, err := proto.Marshal(logsRequest(infoRecord("a"), infoRecord("b"), infoRecord("c")))
+	require.NoError(t, err)
+	resp, out := e.post("/v1/logs", body, "application/x-protobuf", nil)
+	require.Equal(t, http.StatusRequestEntityTooLarge, resp.StatusCode)
+	var errResp struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal(out, &errResp))
+	require.Equal(t, domain.CodeBatchTooLarge, errResp.Error.Code)
+	require.Empty(t, e.buf.Entries(), "an over-limit export must not enqueue any batch")
+
+	// Total across resources also counts toward the limit: 2 + 1 = 3 > 2.
+	multi := &collectorlogs.ExportLogsServiceRequest{ResourceLogs: []*logsv1.ResourceLogs{
+		resourceLogs("svc-a", infoRecord("a1"), infoRecord("a2")),
+		resourceLogs("svc-b", infoRecord("b1")),
+	}}
+	body, err = proto.Marshal(multi)
+	require.NoError(t, err)
+	resp, _ = e.post("/v1/logs", body, "application/x-protobuf", nil)
+	require.Equal(t, http.StatusRequestEntityTooLarge, resp.StatusCode)
+	require.Empty(t, e.buf.Entries())
+
+	// The same limit applies to traces.
+	traceReq := &collectortrace.ExportTraceServiceRequest{ResourceSpans: []*tracev1.ResourceSpans{{
+		Resource: logResource(),
+		ScopeSpans: []*tracev1.ScopeSpans{{Spans: []*tracev1.Span{
+			{TraceId: hexToBytes(t, testTraceHex), SpanId: hexToBytes(t, testSpanHex), Name: "1"},
+			{TraceId: hexToBytes(t, testTraceHex), SpanId: hexToBytes(t, testSpanHex), Name: "2"},
+			{TraceId: hexToBytes(t, testTraceHex), SpanId: hexToBytes(t, testSpanHex), Name: "3"},
+		}}},
+	}}}
+	body, err = proto.Marshal(traceReq)
+	require.NoError(t, err)
+	resp, _ = e.post("/v1/traces", body, "application/x-protobuf", nil)
+	require.Equal(t, http.StatusRequestEntityTooLarge, resp.StatusCode)
+	require.Empty(t, e.buf.Entries())
+}
+
+// TestServeLogsRejectsExcessiveNestingAndDuplicateAttributes covers the OTLP
+// AnyValue depth/size and duplicate-attribute protections.
+func TestServeLogsRejectsExcessiveNestingAndDuplicateAttributes(t *testing.T) {
+	e := newEnv(t)
+
+	// Deeply nested AnyValue array chain (> maxOTLPNestingDepth) -> 400.
+	nested := strVal("leaf")
+	for i := 0; i < maxOTLPNestingDepth+3; i++ {
+		nested = arrayVal(nested)
+	}
+	rec := infoRecord("deep")
+	rec.Body = nested
+	body, err := proto.Marshal(logsRequest(rec))
+	require.NoError(t, err)
+	resp, out := e.post("/v1/logs", body, "application/x-protobuf", nil)
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	require.Contains(t, string(out), domain.CodeInvalidEncoding)
+	require.Empty(t, e.buf.Entries())
+
+	// Duplicate attribute keys -> 400.
+	rec = infoRecord("dup")
+	rec.Attributes = []*commonv1.KeyValue{kv("dupkey", strVal("1")), kv("dupkey", strVal("2"))}
+	body, err = proto.Marshal(logsRequest(rec))
+	require.NoError(t, err)
+	resp, out = e.post("/v1/logs", body, "application/x-protobuf", nil)
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	require.Contains(t, string(out), "duplicate attribute")
+	require.Empty(t, e.buf.Entries())
+
+	// A hostile nested key/value list with too many entries -> 400.
+	items := make([]*commonv1.KeyValue, maxOTLPCollectionItems+1)
+	for i := range items {
+		items[i] = kv("k", intVal(int64(i)))
+	}
+	rec = infoRecord("wide")
+	rec.Body = kvListVal(items...)
+	body, err = proto.Marshal(logsRequest(rec))
+	require.NoError(t, err)
+	resp, _ = e.post("/v1/logs", body, "application/x-protobuf", nil)
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+	require.Empty(t, e.buf.Entries())
+}

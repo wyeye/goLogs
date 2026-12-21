@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"encoding/json"
@@ -706,8 +708,8 @@ func (a *App) buildQuery() error {
 			return fmt.Errorf("golog-server: mcp scope: %w", err)
 		}
 		a.d.scopeResolver = resolver
-		// Cross-application duplicate service names are only a warning: the scope
-		// is the union, so the token simply reads both (docs/mcp.md §6).
+		// Cross-application duplicate service names are reported at startup and
+		// fail closed during resolution (the token request is rejected).
 		if err := resolver.WarnAmbiguous(a.ctx); err != nil {
 			a.log.Warn("mcp scope: cannot scan services for ambiguous names", "error", err)
 		}
@@ -1034,10 +1036,27 @@ func (a *App) buildHTTP() error {
 	// /healthz stays open so an orchestrator can always probe the process.
 	// /metrics and the detailed /readyz leak tenant labels and dependency
 	// errors, so they are protected when http.metrics_token is set (R1-021);
-	// /readyz answers a bare ok/fail to anonymous callers.
-	root.Handle("/healthz", a.ready.HealthHandler())
-	root.Handle("/readyz", tokenOptional(a.cfg.HTTP.MetricsToken, a.ready.BareHandler(), a.ready.Handler()))
-	root.Handle("/metrics", tokenRequired(a.cfg.HTTP.MetricsToken, a.reg.Handler()))
+	// /readyz answers a bare ok/fail to anonymous callers. A validated
+	// production configuration without http.metrics_token denies /metrics
+	// entirely and serves only the bare readiness status; explicit dev mode
+	// keeps the endpoints open for local work.
+	metricsToken := strings.TrimSpace(a.cfg.HTTP.MetricsToken)
+	production := a.cfg.Validated() && !a.productionDev()
+	if production && metricsToken == "" {
+		root.Handle("/readyz", a.ready.BareHandler())
+		root.Handle("/metrics", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="golog-ops"`)
+			writeJSON(w, http.StatusUnauthorized, map[string]any{
+				"error": map[string]any{
+					"code":    "UNAUTHORIZED",
+					"message": "http.metrics_token must be configured in production",
+				},
+			})
+		}))
+	} else {
+		root.Handle("/readyz", tokenOptional(metricsToken, a.ready.BareHandler(), a.ready.Handler()))
+		root.Handle("/metrics", tokenRequired(metricsToken, a.reg.Handler()))
+	}
 
 	if a.d.ingest != nil {
 		ingestMux := http.NewServeMux()
@@ -1081,12 +1100,17 @@ func (a *App) buildHTTP() error {
 			a.registerDevRoutes(consoleMux)
 		}
 
-		authOpts := []httpx.AuthOption{httpx.AllowQueryToken("/api/v1/logs/stream")}
 		if a.cfg.HTTP.AuthDisabled {
-			authOpts = append(authOpts, httpx.AuthDisabled())
 			a.log.Warn("console authentication is disabled (http.auth_disabled): development only")
 		}
-		guarded := httpx.Chain(notFoundJSON(consoleMux), httpx.ConsoleAuth(a.cfg.HTTP.ConsoleTokens, authOpts...))
+		guarded := httpx.Chain(notFoundJSON(consoleMux), consoleAccessMiddleware(consoleAccessConfig{
+			adminTokens:      a.cfg.HTTP.ConsoleTokens,
+			readonlyTokens:   a.cfg.HTTP.ReadonlyConsoleTokens,
+			disabled:         a.cfg.HTTP.AuthDisabled,
+			allowQueryToken:  "/api/v1/logs/stream",
+			rateLimitPerMin:  a.cfg.HTTP.RateLimitPerMin,
+			unauthorizedHint: "send Authorization: Bearer <console_token>",
+		}))
 		root.Handle("/api/", guarded)
 	}
 
@@ -1125,6 +1149,7 @@ func (a *App) buildHTTP() error {
 		httpx.RequestLog(a.log),
 		httpx.Recover(a.log),
 		httpx.SecurityHeaders(),
+		nonSSEWriteTimeout(defaultResponseWriteTimeout),
 	)
 	a.log.Info("http routes assembled",
 		"roles", a.cfg.Roles.String(), "ui_embedded", true, "base_path", base)
@@ -1237,6 +1262,211 @@ func storeProbeCheck(store objstore.Store) obs.Check {
 			return err
 		},
 	}
+}
+
+// productionDev reports whether explicit development mode is active for this
+// process (flag/config or the legacy --auto-migrate option).
+func (a *App) productionDev() bool { return a.opts.Dev || a.cfg.Dev }
+
+// defaultResponseWriteTimeout bounds writing one non-SSE response. Live Tail
+// SSE streams are exempt because they stay open and enforce per-write deadlines
+// internally.
+const defaultResponseWriteTimeout = 30 * time.Second
+
+// nonSSEWriteTimeout installs a write deadline on the underlying connection for
+// ordinary (non-SSE) requests, so a slow/stalled client cannot hold a handler
+// goroutine forever. Unsupported ResponseWriters (httptest) are ignored.
+func nonSSEWriteTimeout(timeout time.Duration) func(http.Handler) http.Handler {
+	if timeout <= 0 {
+		timeout = defaultResponseWriteTimeout
+	}
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			rc := http.NewResponseController(w)
+			if isSSEPath(r.URL.Path) {
+				// Clear any deadline inherited from a previous keep-alive request;
+				// the SSE handler installs its own per-write deadlines.
+				_ = rc.SetWriteDeadline(time.Time{})
+			} else {
+				_ = rc.SetWriteDeadline(time.Now().Add(timeout))
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// isSSEPath reports whether path is the Live Tail stream endpoint (possibly
+// behind a base path; the check runs before the prefix is stripped).
+func isSSEPath(path string) bool {
+	return path == "/api/v1/logs/stream" || strings.HasSuffix(path, "/api/v1/logs/stream")
+}
+
+// consoleAccessConfig configures console/query/admin authentication and role
+// separation.
+type consoleAccessConfig struct {
+	adminTokens      []string
+	readonlyTokens   []string
+	disabled         bool
+	allowQueryToken  string
+	rateLimitPerMin  int
+	unauthorizedHint string
+}
+
+// consoleTokenWindow is one token's fixed-window rate-limit bucket.
+type consoleTokenWindow struct {
+	start time.Time
+	count int
+}
+
+// consoleTokenLimiter is a per-token fixed-window limiter (one minute).
+type consoleTokenLimiter struct {
+	limit   int
+	mu      sync.Mutex
+	windows map[[sha256.Size]byte]consoleTokenWindow
+}
+
+func newConsoleTokenLimiter(limit int) *consoleTokenLimiter {
+	return &consoleTokenLimiter{limit: limit, windows: make(map[[sha256.Size]byte]consoleTokenWindow)}
+}
+
+func (l *consoleTokenLimiter) allow(key [sha256.Size]byte, now time.Time) (int, bool) {
+	if l == nil || l.limit <= 0 {
+		return 0, true
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	w, ok := l.windows[key]
+	if !ok || !now.Before(w.start.Add(time.Minute)) {
+		l.windows[key] = consoleTokenWindow{start: now, count: 1}
+		return 0, true
+	}
+	if w.count >= l.limit {
+		secs := int(w.start.Add(time.Minute).Sub(now).Seconds())
+		if secs < 1 {
+			secs = 1
+		}
+		return secs, false
+	}
+	w.count++
+	l.windows[key] = w
+	return 0, true
+}
+
+// consoleAccessMiddleware authenticates console tokens, distinguishes
+// full-access admin tokens from readonly tokens, enforces admin-only write
+// routes and applies a per-token rate limit across every console/query/admin
+// endpoint. The legacy console_tokens list remains full-access (backward
+// compatible).
+func consoleAccessMiddleware(cfg consoleAccessConfig) func(http.Handler) http.Handler {
+	adminHashes := hashTokens(cfg.adminTokens)
+	readonlyHashes := hashTokens(cfg.readonlyTokens)
+	limiter := newConsoleTokenLimiter(cfg.rateLimitPerMin)
+	return func(next http.Handler) http.Handler {
+		if next == nil {
+			next = http.NotFoundHandler()
+		}
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var key [sha256.Size]byte
+			admin := false
+			if cfg.disabled {
+				admin = true
+				key = sha256.Sum256([]byte("auth-disabled"))
+			} else {
+				token, ok := consoleRequestToken(r, cfg.allowQueryToken)
+				if !ok {
+					w.Header().Set("WWW-Authenticate", `Bearer realm="golog-console"`)
+					httpx.JSONError(w, http.StatusUnauthorized, httpx.CodeUnauthorized,
+						"console token is missing", map[string]any{"hint": cfg.unauthorizedHint})
+					return
+				}
+				key = sha256.Sum256([]byte(token))
+				admin = matchAnyHash(key, adminHashes)
+				readonly := matchAnyHash(key, readonlyHashes)
+				if !admin && !readonly {
+					w.Header().Set("WWW-Authenticate", `Bearer realm="golog-console"`)
+					httpx.JSONError(w, http.StatusUnauthorized, httpx.CodeUnauthorized,
+						"console token is invalid", map[string]any{"hint": cfg.unauthorizedHint})
+					return
+				}
+				if !admin && isAdminWriteRequest(r) {
+					httpx.JSONError(w, http.StatusForbidden, httpx.CodeForbidden,
+						"this console token is read-only; a full-access console token is required for management writes",
+						map[string]any{"method": r.Method, "path": r.URL.Path})
+					return
+				}
+			}
+			if retry, ok := limiter.allow(key, time.Now()); !ok {
+				w.Header().Set("Retry-After", strconv.Itoa(retry))
+				httpx.JSONError(w, http.StatusTooManyRequests, httpx.CodeRateLimited,
+					"the console token reached http.rate_limit_per_min; retry shortly",
+					map[string]any{"retry_after_seconds": retry, "limit_per_min": cfg.rateLimitPerMin})
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// hashTokens returns the SHA-256 digests of the non-empty configured tokens.
+func hashTokens(tokens []string) [][sha256.Size]byte {
+	out := make([][sha256.Size]byte, 0, len(tokens))
+	for _, raw := range tokens {
+		if token := strings.TrimSpace(raw); token != "" {
+			out = append(out, sha256.Sum256([]byte(token)))
+		}
+	}
+	return out
+}
+
+// matchAnyHash compares sum against every digest without an early exit.
+func matchAnyHash(sum [sha256.Size]byte, hashes [][sha256.Size]byte) bool {
+	matched := 0
+	for _, want := range hashes {
+		matched |= subtle.ConstantTimeCompare(sum[:], want[:])
+	}
+	return matched == 1
+}
+
+// consoleRequestToken extracts the console credential from the Authorization
+// header, falling back to ?token= for GET requests on the allow-listed SSE path.
+func consoleRequestToken(r *http.Request, queryPath string) (string, bool) {
+	auth := strings.TrimSpace(r.Header.Get("Authorization"))
+	scheme, token, ok := strings.Cut(auth, " ")
+	if ok && strings.EqualFold(scheme, "Bearer") {
+		if token = strings.TrimSpace(token); token != "" {
+			return token, true
+		}
+	}
+	if r.Method != http.MethodGet || queryPath == "" || !strings.HasPrefix(r.URL.Path, queryPath) {
+		return "", false
+	}
+	token = strings.TrimSpace(r.URL.Query().Get(httpx.QueryTokenParam))
+	if token == "" {
+		return "", false
+	}
+	return token, true
+}
+
+// isAdminWriteRequest reports whether r requires a full-access console token:
+// application writes, retention-policy replacement and every /api/v1/ops/*
+// endpoint.
+func isAdminWriteRequest(r *http.Request) bool {
+	p := r.URL.Path
+	if p == "/api/v1/ops" || strings.HasPrefix(p, "/api/v1/ops/") {
+		return true
+	}
+	if p == "/api/v1/retention-policies" {
+		return r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodOptions
+	}
+	if p == "/api/v1/apps" || strings.HasPrefix(p, "/api/v1/apps/") {
+		switch r.Method {
+		case http.MethodGet, http.MethodHead, http.MethodOptions:
+			return false
+		default:
+			return true
+		}
+	}
+	return false
 }
 
 // tokenOptional serves open for callers without the token and guarded for

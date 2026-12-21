@@ -271,3 +271,17 @@ func TestBuildPostgresDSN(t *testing.T) {
 		require.ErrorContains(t, err, "parse DSN")
 	})
 }
+
+// TestBuildPostgresDSNErrorRedactsPassword ensures a malformed PostgreSQL DSN
+// never leaks its password through the wrapped pgx error.
+func TestBuildPostgresDSNErrorRedactsPassword(t *testing.T) {
+	const password = "super-secret-pg-pw"
+	for _, dsn := range []string{
+		"postgres://user:" + password + "@127.0.0.1:notaport/db",
+		"host=127.0.0.1 user=u password=" + password + " dbname=db connect_timeout=bogus",
+	} {
+		_, err := buildPostgresDSN(dsn)
+		require.Error(t, err)
+		require.NotContains(t, err.Error(), password, dsn)
+	}
+}

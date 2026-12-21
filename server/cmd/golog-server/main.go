@@ -54,6 +54,8 @@ Flags:
                     compactor, retention, query or "all")
   --auto-migrate    development only: create missing tables (static DDL and the
                     upcoming hot day tables) and expose POST /api/v1/ops/flush
+  --dev             explicitly enable development mode (relaxes secret checks
+                    and operational endpoint protection; never use in production)
   --version         print the version and exit
 `
 
@@ -67,6 +69,7 @@ type options struct {
 	configPath  string
 	roles       string
 	autoMigrate bool
+	dev         bool
 	version     bool
 	help        bool
 	backfill    backfillOptions
@@ -121,7 +124,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		roleOverride = roles.Names()
 	}
-	cfg, err := config.LoadWithRoles(opts.configPath, roleOverride)
+	var devOverride *bool
+	if opts.dev || opts.autoMigrate {
+		dev := true
+		devOverride = &dev
+	}
+	cfg, err := config.LoadWithOptions(opts.configPath, config.LoadOptions{Roles: roleOverride, Dev: devOverride})
 	if err != nil {
 		fmt.Fprintf(stderr, "golog-server: %v\n", err)
 		return 1
@@ -136,6 +144,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 
 	if command == "config-check" {
+		for _, warning := range cfg.InsecureWarnings() {
+			fmt.Fprintf(stderr, "warning: %s\n", warning)
+		}
 		fmt.Fprintf(stdout, "configuration %s is valid (secrets are redacted)\n\n%s", opts.configPath, cfg)
 		return 0
 	}
@@ -163,7 +174,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	app, err := Start(ctx, cfg, Options{AutoMigrate: opts.autoMigrate, Dev: opts.autoMigrate, Version: version})
+	app, err := Start(ctx, cfg, Options{AutoMigrate: opts.autoMigrate, Dev: opts.dev || opts.autoMigrate, Version: version})
 	if err != nil {
 		logger.Error("startup failed", "err", err)
 		fmt.Fprintf(stderr, "golog-server: startup failed: %v\n", err)
@@ -189,6 +200,7 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	fs.StringVar(&opts.configPath, "config", "", "configuration file (default golog.yaml)")
 	fs.StringVar(&opts.roles, "roles", "", "override the configured roles")
 	fs.BoolVar(&opts.autoMigrate, "auto-migrate", false, "development: create missing tables")
+	fs.BoolVar(&opts.dev, "dev", false, "development mode: allow dev-only settings and relaxed secret checks")
 	fs.BoolVar(&opts.version, "version", false, "print the version and exit")
 	fs.BoolVar(&opts.help, "help", false, "print usage and exit")
 	fs.StringVar(&opts.backfill.from, "from", "", "backfill-hot: start of the receive interval (RFC3339 or epoch ms)")

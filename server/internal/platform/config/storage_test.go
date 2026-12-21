@@ -19,7 +19,7 @@ http:
   metrics_token: "0123456789abcdef"
   console_tokens: ["console-token"]
 mysql:
-  dsn: "golog:secret@tcp(127.0.0.1:3306)/golog"
+  dsn: "golog:strong-db-pass@tcp(127.0.0.1:3306)/golog"
 redis:
   addrs: ["127.0.0.1:6379"]
 storage:

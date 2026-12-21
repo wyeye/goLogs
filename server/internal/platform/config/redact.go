@@ -28,6 +28,12 @@ func (c Config) Redacted() Config {
 			out.HTTP.ConsoleTokens[i] = RedactedString
 		}
 	}
+	if len(c.HTTP.ReadonlyConsoleTokens) > 0 {
+		out.HTTP.ReadonlyConsoleTokens = make([]string, len(c.HTTP.ReadonlyConsoleTokens))
+		for i := range c.HTTP.ReadonlyConsoleTokens {
+			out.HTTP.ReadonlyConsoleTokens[i] = RedactedString
+		}
+	}
 	if len(c.Query.MCP.Tokens) > 0 {
 		out.Query.MCP.Tokens = make([]MCPToken, len(c.Query.MCP.Tokens))
 		copy(out.Query.MCP.Tokens, c.Query.MCP.Tokens)

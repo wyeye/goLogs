@@ -117,6 +117,14 @@ func decodeItem(raw []byte, v any) error {
 // reports ok=false and the caller uses the reference decoder, which also
 // produces the authoritative error message.
 func fastDecodeBatch(body []byte, arrayKey string) (v *int, batchID string, res *BatchResource, recs []json.RawMessage, ok bool) {
+	v, batchID, res, recs, _, ok = fastDecodeBatchLimited(body, arrayKey, 0)
+	return v, batchID, res, recs, ok
+}
+
+// fastDecodeBatchLimited is fastDecodeBatch with an early record cap. When the
+// record array exceeds maxRecords it reports tooMany=true without scanning or
+// allocating the rest of the array; maxRecords <= 0 disables the cap.
+func fastDecodeBatchLimited(body []byte, arrayKey string, maxRecords int) (v *int, batchID string, res *BatchResource, recs []json.RawMessage, tooMany, ok bool) {
 	sc := fastjson.Scanner{B: body}
 	if !sc.Expect('{') {
 		return
@@ -125,12 +133,12 @@ func fastDecodeBatch(body []byte, arrayKey string) (v *int, batchID string, res 
 	sc.SkipWS()
 	if sc.I < len(sc.B) && sc.B[sc.I] == '}' {
 		sc.I++
-		return v, batchID, res, recs, sc.End()
+		return v, batchID, res, recs, false, sc.End()
 	}
 	for {
 		key, kok := sc.Str()
 		if !kok || !sc.Expect(':') {
-			return nil, "", nil, nil, false
+			return
 		}
 		var bit int
 		switch key {
@@ -143,40 +151,40 @@ func fastDecodeBatch(body []byte, arrayKey string) (v *int, batchID string, res 
 		case arrayKey:
 			bit = 8
 		default:
-			return nil, "", nil, nil, false
+			return
 		}
 		if seen&bit != 0 {
-			return nil, "", nil, nil, false
+			return
 		}
 		seen |= bit
 		switch bit {
 		case 1:
 			tok, nok := sc.Number()
 			if !nok {
-				return nil, "", nil, nil, false
+				return
 			}
 			n, err := strconv.ParseInt(tok, 10, strconv.IntSize)
 			if err != nil {
-				return nil, "", nil, nil, false
+				return
 			}
 			iv := int(n)
 			v = &iv
 		case 2:
 			if batchID, kok = sc.Str(); !kok {
-				return nil, "", nil, nil, false
+				return
 			}
 		case 4:
 			if res, kok = fastResource(&sc); !kok {
-				return nil, "", nil, nil, false
+				return
 			}
 		case 8:
-			if recs, kok = fastRecords(&sc); !kok {
-				return nil, "", nil, nil, false
+			if recs, tooMany, kok = fastRecordsLimited(&sc, maxRecords); !kok {
+				return nil, "", nil, nil, tooMany, false
 			}
 		}
 		sc.SkipWS()
 		if sc.I >= len(sc.B) {
-			return nil, "", nil, nil, false
+			return
 		}
 		switch sc.B[sc.I] {
 		case ',':
@@ -184,46 +192,151 @@ func fastDecodeBatch(body []byte, arrayKey string) (v *int, batchID string, res 
 		case '}':
 			sc.I++
 			if !sc.End() {
-				return nil, "", nil, nil, false
+				return
 			}
-			return v, batchID, res, recs, true
+			return v, batchID, res, recs, false, true
 		default:
-			return nil, "", nil, nil, false
+			return
 		}
 	}
 }
 
 func fastRecords(sc *fastjson.Scanner) ([]json.RawMessage, bool) {
+	recs, _, ok := fastRecordsLimited(sc, 0)
+	return recs, ok
+}
+
+func fastRecordsLimited(sc *fastjson.Scanner, maxRecords int) ([]json.RawMessage, bool, bool) {
 	if !sc.Expect('[') {
-		return nil, false
+		return nil, false, false
 	}
 	sc.SkipWS()
 	if sc.I < len(sc.B) && sc.B[sc.I] == ']' {
 		sc.I++
-		return []json.RawMessage{}, true
+		return []json.RawMessage{}, false, true
 	}
-	recs := make([]json.RawMessage, 0, 64)
+	capHint := 64
+	if maxRecords > 0 && maxRecords < capHint {
+		capHint = maxRecords
+	}
+	recs := make([]json.RawMessage, 0, capHint)
 	for {
+		if maxRecords > 0 && len(recs) >= maxRecords {
+			return nil, true, false
+		}
 		start, ok := sc.SkipValue()
 		if !ok {
-			return nil, false
+			return nil, false, false
 		}
 		recs = append(recs, sc.B[start:sc.I:sc.I])
 		sc.SkipWS()
 		if sc.I >= len(sc.B) {
-			return nil, false
+			return nil, false, false
 		}
 		switch sc.B[sc.I] {
 		case ',':
 			sc.I++
 		case ']':
 			sc.I++
-			return recs, true
+			return recs, false, true
 		default:
-			return nil, false
+			return nil, false, false
 		}
 	}
 }
+
+// countBatchRecords scans a native batch body with json.Decoder tokens and
+// counts the elements of the record array without materialising them. It is
+// used on the reference-decoder fallback path so an oversized array is rejected
+// before json.Unmarshal allocates every record. It reports over=true as soon as
+// count exceeds maxRecords.
+func countBatchRecords(body []byte, arrayKey string, maxRecords int) (count int, over bool, err error) {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	tok, err := dec.Token()
+	if err != nil {
+		return 0, false, err
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok || delim != '{' {
+		return 0, false, nil
+	}
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return 0, false, err
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return 0, false, nil
+		}
+		if key != arrayKey {
+			if err := skipDecoderValue(dec, 0); err != nil {
+				return 0, false, err
+			}
+			continue
+		}
+		arrTok, err := dec.Token()
+		if err != nil {
+			return 0, false, err
+		}
+		arrDelim, ok := arrTok.(json.Delim)
+		if !ok || arrDelim != '[' {
+			return 0, false, nil
+		}
+		for dec.More() {
+			count++
+			if maxRecords > 0 && count > maxRecords {
+				return count, true, nil
+			}
+			if err := skipDecoderValue(dec, 0); err != nil {
+				return 0, false, err
+			}
+		}
+		if _, err := dec.Token(); err != nil {
+			return 0, false, err
+		}
+	}
+	return count, false, nil
+}
+
+// skipDecoderValue consumes one JSON value from dec with a depth cap.
+func skipDecoderValue(dec *json.Decoder, depth int) error {
+	if depth > maxSkipDepth {
+		return strconv.ErrRange
+	}
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok {
+		return nil
+	}
+	switch delim {
+	case '{':
+		for dec.More() {
+			if _, err := dec.Token(); err != nil { // key
+				return err
+			}
+			if err := skipDecoderValue(dec, depth+1); err != nil {
+				return err
+			}
+		}
+		_, err = dec.Token() // }
+		return err
+	case '[':
+		for dec.More() {
+			if err := skipDecoderValue(dec, depth+1); err != nil {
+				return err
+			}
+		}
+		_, err = dec.Token() // ]
+		return err
+	}
+	return nil
+}
+
+const maxSkipDepth = 64
 
 func fastResource(sc *fastjson.Scanner) (*BatchResource, bool) {
 	if !sc.Expect('{') {
@@ -288,11 +401,19 @@ func fastResource(sc *fastjson.Scanner) (*BatchResource, bool) {
 // applies to the whole batch (docs/protocol.md §1.1, §2): protocol version,
 // resource and record count. Per-record validation is done by the Normalizer.
 func ParseLogBatch(body []byte, lim Limits) (*LogBatch, *ProtocolError) {
+	maxRecords := lim.WithDefaults().MaxRecordsPerBatch
 	var wire logBatchJSON
-	if v, id, res, recs, ok := fastDecodeBatch(body, "logs"); ok {
+	if v, id, res, recs, tooMany, ok := fastDecodeBatchLimited(body, "logs", maxRecords); tooMany {
+		return nil, TooLarge(CodeBatchTooLarge, "batch exceeds %d records", maxRecords)
+	} else if ok {
 		wire = logBatchJSON{V: v, BatchID: id, Resource: res, Logs: recs}
-	} else if err := json.Unmarshal(body, &wire); err != nil {
-		return nil, BadRequest(CodeInvalidJSON, "malformed request body: %v", err)
+	} else {
+		if n, over, _ := countBatchRecords(body, "logs", maxRecords); over {
+			return nil, TooLarge(CodeBatchTooLarge, "batch has %d records, limit is %d", n, maxRecords)
+		}
+		if err := json.Unmarshal(body, &wire); err != nil {
+			return nil, BadRequest(CodeInvalidJSON, "malformed request body: %v", err)
+		}
 	}
 	version, perr := checkVersion(wire.V)
 	if perr != nil {
@@ -305,8 +426,8 @@ func ParseLogBatch(body []byte, lim Limits) (*LogBatch, *ProtocolError) {
 	if perr := ValidateBatchID(wire.BatchID); perr != nil {
 		return nil, perr
 	}
-	if n := len(wire.Logs); n > lim.WithDefaults().MaxRecordsPerBatch {
-		return nil, TooLarge(CodeBatchTooLarge, "batch has %d records, limit is %d", n, lim.WithDefaults().MaxRecordsPerBatch)
+	if n := len(wire.Logs); n > maxRecords {
+		return nil, TooLarge(CodeBatchTooLarge, "batch has %d records, limit is %d", n, maxRecords)
 	}
 	return &LogBatch{Version: version, BatchID: wire.BatchID, Resource: res, Records: wire.Logs}, nil
 }
@@ -314,11 +435,19 @@ func ParseLogBatch(body []byte, lim Limits) (*LogBatch, *ProtocolError) {
 // ParseSpanBatch decodes a native span batch body and validates everything that
 // applies to the whole batch (docs/protocol.md §1.1, §3).
 func ParseSpanBatch(body []byte, lim Limits) (*SpanBatch, *ProtocolError) {
+	maxRecords := lim.WithDefaults().MaxRecordsPerBatch
 	var wire spanBatchJSON
-	if v, id, res, recs, ok := fastDecodeBatch(body, "spans"); ok {
+	if v, id, res, recs, tooMany, ok := fastDecodeBatchLimited(body, "spans", maxRecords); tooMany {
+		return nil, TooLarge(CodeBatchTooLarge, "batch exceeds %d records", maxRecords)
+	} else if ok {
 		wire = spanBatchJSON{V: v, BatchID: id, Resource: res, Spans: recs}
-	} else if err := json.Unmarshal(body, &wire); err != nil {
-		return nil, BadRequest(CodeInvalidJSON, "malformed request body: %v", err)
+	} else {
+		if n, over, _ := countBatchRecords(body, "spans", maxRecords); over {
+			return nil, TooLarge(CodeBatchTooLarge, "batch has %d records, limit is %d", n, maxRecords)
+		}
+		if err := json.Unmarshal(body, &wire); err != nil {
+			return nil, BadRequest(CodeInvalidJSON, "malformed request body: %v", err)
+		}
 	}
 	version, perr := checkVersion(wire.V)
 	if perr != nil {
@@ -331,8 +460,8 @@ func ParseSpanBatch(body []byte, lim Limits) (*SpanBatch, *ProtocolError) {
 	if perr := ValidateBatchID(wire.BatchID); perr != nil {
 		return nil, perr
 	}
-	if n := len(wire.Spans); n > lim.WithDefaults().MaxRecordsPerBatch {
-		return nil, TooLarge(CodeBatchTooLarge, "batch has %d records, limit is %d", n, lim.WithDefaults().MaxRecordsPerBatch)
+	if n := len(wire.Spans); n > maxRecords {
+		return nil, TooLarge(CodeBatchTooLarge, "batch has %d records, limit is %d", n, maxRecords)
 	}
 	return &SpanBatch{Version: version, BatchID: wire.BatchID, Resource: res, Records: wire.Spans}, nil
 }

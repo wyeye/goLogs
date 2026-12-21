@@ -86,7 +86,7 @@ func (h *Handler) ingestLogs(r *http.Request) (*collectorlogs.ExportLogsServiceR
 	// body, the decoded protobuf and the translated batches stay in memory until
 	// the last Redis append is done (M3).
 	defer ticket.Release()
-	batches, rejected, perr := TranslateLogs(req, h.svc.Config().Limits)
+	plans, rejected, perr := planLogs(req, h.svc.Config().Limits)
 	if perr != nil {
 		return nil, perr
 	}
@@ -95,8 +95,18 @@ func (h *Handler) ingestLogs(r *http.Request) (*collectorlogs.ExportLogsServiceR
 	if _, perr := nativeOTLPBatchID(header); perr != nil {
 		return nil, perr
 	}
-	shares := splitBytes(int64(len(body)), logBatchCounts(batches))
-	for i, b := range batches {
+	countList := make([]int, len(plans))
+	for i, p := range plans {
+		countList[i] = p.records
+	}
+	shares := splitBytes(int64(len(body)), countList)
+	for i, p := range plans {
+		// Translate and enqueue one resource batch at a time: only the current
+		// batch's translated JSON is held in memory.
+		b, perr := translateLogPlan(p)
+		if perr != nil {
+			return nil, perr
+		}
 		// OTLP exporters have no batch id, so the ACL derives one from the
 		// request body: an exporter retry of the same export then hits the same
 		// dedupe markers and does not duplicate records (R1-008). The index keeps
@@ -126,7 +136,7 @@ func (h *Handler) ingestTraces(r *http.Request) (*collectortrace.ExportTraceServ
 		return nil, perr
 	}
 	defer ticket.Release()
-	batches, rejected, perr := TranslateTraces(req, h.svc.Config().Limits)
+	plans, rejected, perr := planTraces(req, h.svc.Config().Limits)
 	if perr != nil {
 		return nil, perr
 	}
@@ -135,8 +145,16 @@ func (h *Handler) ingestTraces(r *http.Request) (*collectortrace.ExportTraceServ
 	if _, perr := nativeOTLPBatchID(header); perr != nil {
 		return nil, perr
 	}
-	shares := splitBytes(int64(len(body)), spanBatchCounts(batches))
-	for i, b := range batches {
+	countList := make([]int, len(plans))
+	for i, p := range plans {
+		countList[i] = p.records
+	}
+	shares := splitBytes(int64(len(body)), countList)
+	for i, p := range plans {
+		b, perr := translateTracePlan(p)
+		if perr != nil {
+			return nil, perr
+		}
 		opts := application.BatchOptions{BatchID: requestBatchID(header, body, i), Bytes: shares[i]}
 		res, perr := h.svc.IngestSpanBatch(r.Context(), app, b, opts)
 		if perr != nil {
@@ -322,7 +340,7 @@ func requestFormat(r *http.Request) (wireFormat, *domain.ProtocolError) {
 // unmarshal decodes an OTLP request body in the requested wire format.
 func unmarshal(format wireFormat, body []byte, req proto.Message) *domain.ProtocolError {
 	if format == wireJSON {
-		opts := protojson.UnmarshalOptions{DiscardUnknown: true}
+		opts := protojson.UnmarshalOptions{DiscardUnknown: true, RecursionLimit: maxOTLPNestingDepth + 8}
 		if err := opts.Unmarshal(body, req); err != nil {
 			return domain.BadRequest(domain.CodeInvalidJSON, "invalid OTLP JSON body: %v", err)
 		}
