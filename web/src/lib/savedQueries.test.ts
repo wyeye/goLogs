@@ -14,6 +14,7 @@ const NOW_MS = 1_735_689_600_000;
 const entry = (name: string, overrides: Partial<NewSavedLogQuery> = {}): NewSavedLogQuery => ({
   name,
   filters: {
+    app_id: '',
     services: ['order-svc'],
     instance: 'order-svc-1',
     level_min: 'WARN',
@@ -28,11 +29,51 @@ const entry = (name: string, overrides: Partial<NewSavedLogQuery> = {}): NewSave
 
 describe('saved queries storage', () => {
   it('round-trips a saved query', () => {
-    const next = addSavedQuery(entry('orders'), NOW_MS * 1000);
+    const next = addSavedQuery(
+      entry('orders', {
+        filters: {
+          app_id: '7',
+          services: ['order-svc'],
+          instance: 'order-svc-1',
+          level_min: 'WARN',
+          q: 'timeout',
+          trace_id: '',
+          span_id: '',
+          order: 'desc',
+        },
+      }),
+      NOW_MS * 1000,
+    );
     expect(next).toHaveLength(1);
     expect(next[0]?.name).toBe('orders');
+    expect(next[0]?.filters.app_id).toBe('7');
     expect(readSavedQueries()).toEqual(next);
     expect(JSON.parse(localStorage.getItem(SAVED_QUERIES_KEY) ?? '[]')).toHaveLength(1);
+  });
+
+  it('defaults app_id to empty for legacy entries without it', () => {
+    localStorage.setItem(
+      SAVED_QUERIES_KEY,
+      JSON.stringify([
+        {
+          name: 'legacy',
+          id: 'id-1',
+          created_us: NOW_MS * 1000,
+          filters: {
+            services: [],
+            instance: '',
+            level_min: 'DEBUG',
+            q: '',
+            trace_id: '',
+            span_id: '',
+            order: 'desc',
+          },
+          window: { kind: 'relative', quick: '1h' },
+        },
+      ]),
+    );
+    const [legacy] = readSavedQueries();
+    expect(legacy?.filters.app_id).toBe('');
   });
 
   it('ignores corrupt JSON and invalid entries', () => {
@@ -80,10 +121,24 @@ describe('saved queries storage', () => {
 
 describe('savedQuerySearch', () => {
   it('keeps an absolute window and serializes the filters', () => {
-    const [saved] = addSavedQuery(entry('absolute'));
+    const [saved] = addSavedQuery(
+      entry('absolute', {
+        filters: {
+          app_id: '42',
+          services: ['order-svc'],
+          instance: 'order-svc-1',
+          level_min: 'WARN',
+          q: 'timeout',
+          trace_id: '',
+          span_id: '',
+          order: 'desc',
+        },
+      }),
+    );
     const search = savedQuerySearch(saved!, NOW_MS + 60_000);
     expect(search.get('from')).toBe(String(NOW_MS - 900_000));
     expect(search.get('to')).toBe(String(NOW_MS));
+    expect(search.get('app_id')).toBe('42');
     expect(search.getAll('service')).toEqual(['order-svc']);
     expect(search.get('instance')).toBe('order-svc-1');
     expect(search.get('level_min')).toBe('WARN');

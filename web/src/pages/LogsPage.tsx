@@ -202,6 +202,7 @@ export function LogsPage(): JSX.Element {
     const next = addSavedQuery({
       name,
       filters: {
+        app_id: state.app_id ?? '',
         services: state.services,
         instance: state.instance,
         level_min: state.level_min,
@@ -243,7 +244,10 @@ export function LogsPage(): JSX.Element {
   const items = pages.flatMap((page) => page.items);
   const lastPage = pages[pages.length - 1];
   const stats = lastPage?.stats;
-  const warnings = lastPage?.warnings ?? [];
+  // Merge warnings from every loaded page: a later page may omit
+  // window_clamped/recent_gap that still applies to the whole query.
+  const warnings = [...new Set(pages.flatMap((page) => page.warnings ?? []))];
+  const recentGap = lastPage?.recent_gap ?? pages.find((page) => page.recent_gap)?.recent_gap;
   const focusId = searchParams.get('focus');
 
   const endRef = useRef<HTMLDivElement | null>(null);
@@ -470,12 +474,19 @@ export function LogsPage(): JSX.Element {
         ) : null}
       </div>
 
-      <WarningsBanners warnings={warnings} recentGap={lastPage?.recent_gap} />
+      <WarningsBanners warnings={warnings} recentGap={recentGap} />
       <StatsStrip stats={stats} />
 
       {logsQuery.isLoading ? <LoadingState /> : null}
       {logsQuery.error ? (
-        <ApiErrorPanel error={logsQuery.error} onRetry={() => void logsQuery.refetch()} />
+        <ApiErrorPanel
+          error={logsQuery.error}
+          onRetry={() =>
+            logsQuery.isFetchNextPageError
+              ? void logsQuery.fetchNextPage()
+              : void logsQuery.refetch()
+          }
+        />
       ) : null}
 
       {logsQuery.data ? (

@@ -178,6 +178,10 @@ describe('LogsPage', () => {
     await user.click(screen.getByRole('button', { name: t('Load more') }));
     expect(await screen.findByText('third-page-log')).toBeInTheDocument();
 
+    // The first page's recent_gap warning must stay visible after loading a
+    // page whose warnings array is empty.
+    expect(screen.getByText(t('Recent window is incomplete'))).toBeInTheDocument();
+
     const calls = logCalls();
     expect(calls).toHaveLength(2);
     const second = calls[1]?.url.searchParams;
@@ -419,5 +423,82 @@ describe('LogsPage', () => {
     expect(
       screen.getByRole('button', { name: new RegExp(t('Copy link')) }),
     ).toBeInTheDocument();
+  });
+  it('keeps app_id when saving and applying a query', async () => {
+    const user = userEvent.setup();
+    stub.restore();
+    stub = stubFetch([
+      {
+        path: '/api/v1/apps',
+        body: {
+          items: [{ id: '7', name: 'billing', status: 'ACTIVE', quota: {}, created_us: 1, keys: [] }],
+        },
+      },
+      { path: '/api/v1/services', body: servicesResponse },
+      { path: '/api/v1/logs', body: page1 },
+    ]);
+    renderApp([`/logs?from=${FROM}&to=${TO}&app_id=7&q=timeout`]);
+    expect(await screen.findByText('first-page-log')).toBeInTheDocument();
+    expect(logCalls().at(-1)?.url.searchParams.get('app_id')).toBe('7');
+
+    await user.click(screen.getByRole('button', { name: t('Save current query') }));
+    await user.type(screen.getByLabelText(t('Query name')), 'billing-timeout');
+    await user.click(screen.getByRole('button', { name: t('Save') }));
+    const stored = JSON.parse(localStorage.getItem(SAVED_QUERIES_KEY) ?? '[]') as Array<{
+      filters: { app_id: string };
+    }>;
+    expect(stored[0]?.filters.app_id).toBe('7');
+
+    await user.click(screen.getByRole('button', { name: t('Reset filters') }));
+    await waitFor(() => expect(logCalls().at(-1)?.url.searchParams.get('app_id')).toBeNull());
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: t('Saved queries') }),
+      'billing-timeout',
+    );
+    await user.click(screen.getByRole('button', { name: t('Apply') }));
+    // The identical query may come from the React Query cache, so assert the
+    // applied URL state through the controls instead of a new network call.
+    await waitFor(() =>
+      expect((screen.getByLabelText(t('Application')) as HTMLSelectElement).value).toBe('7'),
+    );
+    expect(screen.getByLabelText(t('Keyword'))).toHaveValue('timeout');
+  });
+
+  it('retries only the failed next page instead of refetching every loaded page', async () => {
+    const user = userEvent.setup();
+    stub.restore();
+    let failNext = true;
+    stub = stubFetch([
+      { path: '/api/v1/services', body: servicesResponse },
+      {
+        path: '/api/v1/logs',
+        statusFor: (url) => (url.searchParams.get('cursor') && failNext ? 400 : 200),
+        bodyFor: (url) => {
+          if (!url.searchParams.get('cursor')) return page1;
+          if (failNext) {
+            failNext = false;
+            return {
+              error: { code: 'INVALID_PARAM', message: 'next page rejected' },
+            };
+          }
+          return page2;
+        },
+      },
+    ]);
+    renderApp([`/logs?from=${FROM}&to=${TO}`]);
+    expect(await screen.findByText('first-page-log')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: t('Load more') }));
+    expect(await screen.findByText('next page rejected')).toBeInTheDocument();
+    expect(logCalls()).toHaveLength(2);
+
+    await user.click(screen.getByRole('button', { name: t('Retry') }));
+    expect(await screen.findByText('third-page-log')).toBeInTheDocument();
+    const calls = logCalls();
+    // One initial page + failed page + retried page (cursor-1 again), never a
+    // cursorless full refetch of the loaded pages.
+    expect(calls).toHaveLength(3);
+    expect(calls.filter((call) => !call.url.searchParams.get('cursor'))).toHaveLength(1);
+    expect(calls[2]?.url.searchParams.get('cursor')).toBe('cursor-1');
   });
 });

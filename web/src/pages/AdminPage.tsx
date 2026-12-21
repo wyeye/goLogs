@@ -498,8 +498,10 @@ function SamplingTab(): JSX.Element {
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
-    // Clear the success notice only when switching application, not on the
-    // refetch triggered by saving (which would hide it immediately).
+    // Switching applications must never leave the previous app's draft rules
+    // on screen (or allow saving them under the new app).
+    setDraft([]);
+    setSubmitted(false);
     setNotice(null);
   }, [effectiveAppId]);
 
@@ -540,6 +542,24 @@ function SamplingTab(): JSX.Element {
     );
   };
 
+  if (appsQuery.error) {
+    return (
+      <div className="admin-tab">
+        <Card title={t('Sampling rules')} subtitle={t('rules hint')}>
+          <ApiErrorPanel error={appsQuery.error} onRetry={() => void appsQuery.refetch()} />
+        </Card>
+      </div>
+    );
+  }
+
+  const rulesLoading =
+    appsQuery.isLoading ||
+    appsQuery.isFetching ||
+    rulesQuery.isLoading ||
+    rulesQuery.isFetching;
+  const saveDisabled =
+    save.isPending || !effectiveAppId || rulesLoading || Boolean(rulesQuery.error);
+
   return (
     <div className="admin-tab">
       <Card
@@ -568,7 +588,7 @@ function SamplingTab(): JSX.Element {
             <ActionButton
               variant="primary"
               onClick={saveRules}
-              disabled={save.isPending || !effectiveAppId}
+              disabled={saveDisabled}
             >
               {save.isPending ? t('Saving...') : t('Save rules')}
             </ActionButton>
@@ -576,7 +596,9 @@ function SamplingTab(): JSX.Element {
         }
       >
         {appsQuery.isLoading || rulesQuery.isLoading ? <LoadingState /> : null}
-        {rulesQuery.error ? <ApiErrorPanel error={rulesQuery.error} /> : null}
+        {rulesQuery.error ? (
+          <ApiErrorPanel error={rulesQuery.error} onRetry={() => void rulesQuery.refetch()} />
+        ) : null}
         {draft.length === 0 && rulesQuery.data ? <EmptyState title={t('No rules yet')} /> : null}
         {draft.length > 0 ? (
           <table className="data-table rules-table">

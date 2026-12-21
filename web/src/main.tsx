@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import { App } from './App';
 import { AppProviders } from './app/AppProviders';
+import { ErrorBoundary } from './app/ErrorBoundary';
 import { ROUTER_FUTURE } from './app/routes';
 import './styles/base.css';
 import './styles/components.css';
@@ -17,10 +18,12 @@ const basename = (import.meta.env.BASE_URL || '/').replace(/\/+$/, '') || '/';
 
 createRoot(container).render(
   <StrictMode>
-    <AppProviders>
-      <BrowserRouter basename={basename} future={ROUTER_FUTURE}>
-        <App />
-      </BrowserRouter>
-    </AppProviders>
+    <ErrorBoundary>
+      <AppProviders>
+        <BrowserRouter basename={basename} future={ROUTER_FUTURE}>
+          <App />
+        </BrowserRouter>
+      </AppProviders>
+    </ErrorBoundary>
   </StrictMode>,
 );

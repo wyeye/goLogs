@@ -15,6 +15,8 @@ export const MAX_SAVED_QUERIES = 20;
 const MAX_NAME_LENGTH = 60;
 
 export interface SavedLogFilters {
+  /** Application id (decimal string); '' = all applications. */
+  app_id: string;
   services: string[];
   /** Exact instance/producer identity (k8s pod name); '' = any. */
   instance: string;
@@ -88,6 +90,7 @@ function parseFilters(value: unknown): SavedLogFilters | null {
   if (!services || !isLevel(value.level_min)) return null;
   const text = (field: unknown): string => (typeof field === 'string' ? field : '');
   return {
+    app_id: text(value.app_id),
     services,
     instance: text(value.instance),
     level_min: value.level_min,
@@ -186,6 +189,7 @@ export function savedQuerySearch(entry: SavedLogQuery, nowMs: number = Date.now(
   return logQueryToSearch({
     from_ms: range.fromMs,
     to_ms: range.toMs,
+    app_id: entry.filters.app_id,
     services: entry.filters.services,
     instance: entry.filters.instance,
     level_min: entry.filters.level_min,

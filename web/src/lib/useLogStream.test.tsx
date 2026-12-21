@@ -55,6 +55,13 @@ const params: LogStreamParams = { services: ['order-svc'], level_min: 'INFO' as 
 const lastSource = (): FakeEventSource =>
   FakeEventSource.instances[FakeEventSource.instances.length - 1] as FakeEventSource;
 
+/** Advance the short SSE batch interval so queued events flush into rows. */
+const flushBatch = (): void => {
+  act(() => {
+    vi.advanceTimersByTime(16);
+  });
+};
+
 describe('useLogStream', () => {
   beforeEach(() => {
     FakeEventSource.instances = [];
@@ -113,9 +120,13 @@ describe('useLogStream', () => {
       source.emit('log', makeLog('2'));
       source.emit('log', makeLog('3'));
     });
+    // The burst is batched into one flush instead of one render per event.
+    expect(result.current.rows).toHaveLength(0);
+    flushBatch();
     expect(result.current.rows.map((row) => row.id)).toEqual(['1', '2', '3']);
 
     act(() => source.emit('log', makeLog('4')));
+    flushBatch();
     expect(result.current.rows.map((row) => row.id)).toEqual(['2', '3', '4']);
     expect(result.current.overflowDropped).toBe(1);
 
@@ -139,6 +150,7 @@ describe('useLogStream', () => {
     const source = lastSource();
     act(() => source.emit('open'));
     act(() => source.emit('log', makeLog('1')));
+    flushBatch();
 
     act(() => result.current.pause());
     expect(result.current.paused).toBe(true);
@@ -205,6 +217,7 @@ describe('useLogStream', () => {
       source.emit('log', makeLog('3'));
       source.emit('log', makeLog('4'));
     });
+    flushBatch();
     expect(result.current.rows.map((row) => row.id)).toEqual(['2', '3', '4']);
     // The old implementation called setOverflowDropped inside the setRows
     // updater; StrictMode runs it twice and reported 2.
@@ -261,6 +274,91 @@ describe('useLogStream', () => {
     });
     expect(FakeEventSource.instances).toHaveLength(2);
     expect(lastSource().closed).toBe(true);
+    unmount();
+  });
+
+  it('clears rows, counters and pause state when the subscription changes', () => {
+    const initial: LogStreamParams = { services: ['order-svc'], level_min: 'INFO' };
+    const next: LogStreamParams = { services: ['pay-svc'], level_min: 'WARN' };
+    const { result, rerender, unmount } = renderHook(
+      ({ p }: { p: LogStreamParams }) =>
+        useLogStream(p, {
+          token: 'tok',
+          EventSourceImpl: FakeEventSource as unknown as typeof EventSource,
+        }),
+      { initialProps: { p: initial } },
+    );
+    const first = lastSource();
+    act(() => first.emit('open'));
+    act(() => {
+      first.emit('log', makeLog('1'));
+      first.emit('log', makeLog('2'));
+      first.emit('lagged', { dropped: 4 });
+    });
+    flushBatch();
+    act(() => result.current.pause());
+    act(() => first.emit('log', makeLog('3')));
+    expect(result.current.rows.map((row) => row.id)).toEqual(['1', '2']);
+    expect(result.current.lagged).toBe(4);
+    expect(result.current.paused).toBe(true);
+
+    rerender({ p: next });
+    expect(result.current.rows).toHaveLength(0);
+    expect(result.current.lagged).toBe(0);
+    expect(result.current.overflowDropped).toBe(0);
+    expect(result.current.paused).toBe(false);
+    expect(lastSource().url).toContain('service=pay-svc');
+
+    // Events buffered for the old subscription must never leak into the new one.
+    act(() => result.current.resume());
+    flushBatch();
+    expect(result.current.rows).toHaveLength(0);
+    unmount();
+  });
+
+  it('resets the buffer on an explicit resubscribe with identical params', () => {
+    const { result, rerender, unmount } = renderHook(
+      ({ key }: { key: number }) =>
+        useLogStream(params, {
+          token: 'tok',
+          EventSourceImpl: FakeEventSource as unknown as typeof EventSource,
+          resetKey: key,
+        }),
+      { initialProps: { key: 0 } },
+    );
+    const first = lastSource();
+    act(() => first.emit('log', makeLog('old')));
+    flushBatch();
+    expect(result.current.rows.map((row) => row.id)).toEqual(['old']);
+
+    rerender({ key: 1 });
+    expect(result.current.rows).toHaveLength(0);
+    expect(first.closed).toBe(true);
+    const second = lastSource();
+    expect(second).not.toBe(first);
+    act(() => second.emit('log', makeLog('new')));
+    flushBatch();
+    expect(result.current.rows.map((row) => row.id)).toEqual(['new']);
+    unmount();
+  });
+
+  it('batches a burst of log events into a single rows update', () => {
+    const { result, unmount } = renderHook(() =>
+      useLogStream(params, {
+        token: 'tok',
+        EventSourceImpl: FakeEventSource as unknown as typeof EventSource,
+      }),
+    );
+    const source = lastSource();
+    act(() => {
+      for (let i = 0; i < 100; i += 1) source.emit('log', makeLog(String(i)));
+    });
+    // Nothing renders until the short batch interval fires.
+    expect(result.current.rows).toHaveLength(0);
+    flushBatch();
+    expect(result.current.rows).toHaveLength(100);
+    expect(result.current.rows[0]?.id).toBe('0');
+    expect(result.current.rows[99]?.id).toBe('99');
     unmount();
   });
 

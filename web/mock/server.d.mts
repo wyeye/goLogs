@@ -5,6 +5,8 @@ export interface MockDatasetInfo {
   nowUs: number;
   logs: unknown[];
   traces: unknown[];
+  apps: Array<{ id: string; name: string; [key: string]: unknown }>;
+  appServices: Map<string, string[]>;
 }
 
 export interface MockServer {

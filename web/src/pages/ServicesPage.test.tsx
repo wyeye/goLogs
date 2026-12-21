@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { t } from '../i18n';
 import { renderApp } from '../test/renderApp';
 import { formatLocalShortDateTime, formatLocalWindowTime } from '../lib/time';
 import { VolumeChart } from './ServicesPage';
@@ -173,5 +174,23 @@ describe('ServicesPage', () => {
 
     fireEvent.blur(bucket);
     expect(container.querySelector('.chart-tooltip')).toBeNull();
+  });
+
+  it('renders warnings from the services and stats responses', async () => {
+    stub.restore();
+    stub = stubFetch([
+      {
+        path: '/api/v1/services',
+        body: { ...servicesResponse, warnings: ['window_clamped'] },
+      },
+      {
+        path: '/api/v1/stats/overview',
+        body: { ...statsResponse, warnings: ['cold_unavailable'] },
+      },
+    ]);
+    renderApp([`/services?from=${NOW - 86_400_000}&to=${NOW}`]);
+    expect(await screen.findAllByText('order-svc')).not.toHaveLength(0);
+    expect(await screen.findByText(t('Window clamped to retention'))).toBeInTheDocument();
+    expect(screen.getByText(t('Cold path unavailable'))).toBeInTheDocument();
   });
 });

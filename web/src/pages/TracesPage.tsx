@@ -2,16 +2,17 @@ import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useApps, useServices, useTraces, type TraceListParams } from '../api/hooks';
-import { parseTracesQuery } from '../api/params';
+import { MAX_TRACE_MIN_DURATION_MS, parseTracesQuery } from '../api/params';
 import type { SpanStatus, TraceSummary } from '../api/types';
 import { ApiErrorPanel } from '../components/ApiErrorPanel';
 import { CollapsibleFilters } from '../components/CollapsibleFilters';
 import { ActionButton, Field, SelectField } from '../components/Form';
 import { MultiSelect } from '../components/MultiSelect';
 import { EmptyState, LoadingState } from '../components/States';
+import { WarningsBanners } from '../components/StatsStrip';
 import { TimeRangePicker } from '../components/TimeRangePicker';
 import { t } from '../i18n';
-import { DAY_MS, formatCount, formatDurationUs, formatLocalTime, formatUtcTime } from '../lib/time';
+import { DAY_MS, formatBytes, formatCount, formatDurationUs, formatLocalTime, formatUtcTime } from '../lib/time';
 import { traceHref } from '../lib/traceWindow';
 
 const SEVEN_DAYS_MS = 7 * DAY_MS;
@@ -25,7 +26,12 @@ export function TracesPage(): JSX.Element {
   const [minDurationDraft, setMinDurationDraft] = useState(
     state.min_duration_ms > 0 ? String(state.min_duration_ms) : '',
   );
+  const [minDurationError, setMinDurationError] = useState<string | null>(null);
   useEffect(() => setNameDraft(state.name), [state.name]);
+  useEffect(() => {
+    setMinDurationDraft(state.min_duration_ms > 0 ? String(state.min_duration_ms) : '');
+    setMinDurationError(null);
+  }, [state.min_duration_ms]);
 
   const params: TraceListParams = {
     from_ms: state.from_ms,
@@ -83,11 +89,25 @@ export function TracesPage(): JSX.Element {
 
   const submit = (event: FormEvent): void => {
     event.preventDefault();
+    const rawMinDuration = minDurationDraft.trim();
+    const minDuration = rawMinDuration === '' ? 0 : Number(rawMinDuration);
+    if (
+      !Number.isFinite(minDuration) ||
+      minDuration < 0 ||
+      minDuration > MAX_TRACE_MIN_DURATION_MS
+    ) {
+      setMinDurationError(
+        t('Min duration must be between 0 and {max} ms', {
+          max: formatCount(MAX_TRACE_MIN_DURATION_MS),
+        }),
+      );
+      return;
+    }
+    setMinDurationError(null);
     update((next) => {
       if (nameDraft.trim()) next.set('name', nameDraft.trim());
       else next.delete('name');
-      const minDuration = Number(minDurationDraft);
-      if (Number.isFinite(minDuration) && minDuration > 0) {
+      if (minDuration > 0) {
         next.set('min_duration_ms', String(Math.round(minDuration)));
       } else {
         next.delete('min_duration_ms');
@@ -98,6 +118,7 @@ export function TracesPage(): JSX.Element {
   const pages = tracesQuery.data?.pages ?? [];
   const items = pages.flatMap((page) => page.items);
   const lastPage = pages[pages.length - 1];
+  const warnings = [...new Set(pages.flatMap((page) => page.warnings ?? []))];
   const activeFilterCount =
     (state.app_id ? 1 : 0) +
     (state.service ? 1 : 0) +
@@ -206,9 +227,13 @@ export function TracesPage(): JSX.Element {
             className="input"
             type="number"
             min={0}
+            max={MAX_TRACE_MIN_DURATION_MS}
             step={1}
             value={minDurationDraft}
-            onChange={(event) => setMinDurationDraft(event.target.value)}
+            onChange={(event) => {
+              setMinDurationDraft(event.target.value);
+              setMinDurationError(null);
+            }}
           />
         </Field>
         <SelectField
@@ -230,7 +255,14 @@ export function TracesPage(): JSX.Element {
             {t('Search')}
           </ActionButton>
         </div>
+        {minDurationError ? (
+          <p className="inline-error" role="alert">
+            {minDurationError}
+          </p>
+        ) : null}
       </CollapsibleFilters>
+
+      <WarningsBanners warnings={warnings} />
 
       {tracesQuery.isLoading ? <LoadingState /> : null}
       {tracesQuery.error ? (
@@ -361,7 +393,10 @@ export function TracesPage(): JSX.Element {
                 <span className="muted small">
                   {t('Scanned {segments} segments · {bytes} in {ms} ms', {
                     segments: formatCount(lastPage.stats.scanned_segments ?? 0),
-                    bytes: '—',
+                    bytes:
+                      typeof lastPage.stats.scanned_bytes === 'number'
+                        ? formatBytes(lastPage.stats.scanned_bytes)
+                        : '—',
                     ms: formatCount(lastPage.stats.elapsed_ms),
                   })}
                 </span>

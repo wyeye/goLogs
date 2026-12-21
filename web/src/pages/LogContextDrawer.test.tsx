@@ -140,4 +140,25 @@ describe('LogContextDrawer', () => {
       ).not.toBeInTheDocument(),
     );
   });
+
+  it('keeps app_id when opening a surrounding record in log search', async () => {
+    const user = userEvent.setup();
+    const withApp = `${path}&app_id=7`;
+    renderApp([withApp]);
+
+    const drawer = await screen.findByRole('dialog', {
+      name: t('Context for {id}', { id: 'anchor' }),
+    });
+    const anchor = await within(drawer).findByRole('region', { name: t('Anchor record') });
+    await user.click(within(anchor).getByRole('button', { name: t('Open in log search') }));
+
+    await waitFor(() => {
+      const target = stub.calls.find(
+        (call) =>
+          call.url.pathname === '/api/v1/logs' &&
+          call.url.searchParams.get('trace_id') === TRACE_ID,
+      );
+      expect(target?.url.searchParams.get('app_id')).toBe('7');
+    });
+  });
 });

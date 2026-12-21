@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useLogContext } from '../api/hooks';
 import { logQueryToSearch, parseLogQuery } from '../api/params';
@@ -174,11 +174,11 @@ export function LogContextDrawer(): JSX.Element | null {
 
   const state = useMemo(() => parseLogQuery(searchParams), [searchParams]);
 
-  const close = (): void => {
+  const close = useCallback((): void => {
     const next = new URLSearchParams(searchParams);
     for (const key of CONTEXT_PARAMS) next.delete(key);
-    navigate(`/logs?${next.toString()}`);
-  };
+    navigate(`/logs?${next.toString()}`, { replace: true });
+  }, [navigate, searchParams]);
 
   // Esc closes the drawer; a native <select> handles Esc itself first.
   useEffect(() => {
@@ -189,7 +189,7 @@ export function LogContextDrawer(): JSX.Element | null {
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  });
+  }, [close]);
 
   const items = query.data?.items ?? [];
   const anchorId = query.data?.anchor_id ?? '';
@@ -210,6 +210,7 @@ export function LogContextDrawer(): JSX.Element | null {
     const next = logQueryToSearch({
       from_ms: state.from_ms,
       to_ms: state.to_ms,
+      app_id: state.app_id ?? '',
       services: state.services,
       // Keep the instance filter when the drawer itself is instance-scoped.
       instance: scopeDraft === 'instance' ? log.instance : '',

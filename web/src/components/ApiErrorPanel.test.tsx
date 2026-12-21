@@ -137,3 +137,44 @@ describe('ApiErrorPanel', () => {
     expect(retried).toBe(1);
   });
 });
+
+describe('ApiErrorPanel actionable codes', () => {
+  it('explains FORBIDDEN_SERVICE with a Chinese title and next step', () => {
+    renderPanel(new ApiError(403, 'FORBIDDEN_SERVICE', 'service not in token scope'));
+    expect(screen.getByText('FORBIDDEN_SERVICE')).toBeInTheDocument();
+    expect(screen.getByText(t('Service not allowed'))).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        t(
+          'The console token is not allowed to query this service. Remove the service filter or use a token whose scope includes it.',
+        ),
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('explains QUERY_BUSY as retryable and untouched', () => {
+    renderPanel(new ApiError(429, 'QUERY_BUSY', 'cold read gate is busy'));
+    expect(screen.getByText('QUERY_BUSY')).toBeInTheDocument();
+    expect(screen.getByText(t('Query engine busy'))).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        t(
+          'The query engine is busy with cold reads and did not scan any data. Wait a moment and retry.',
+        ),
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('explains CONFLICT and how to recover', () => {
+    renderPanel(new ApiError(409, 'CONFLICT', 'application was modified concurrently'));
+    expect(screen.getByText('CONFLICT')).toBeInTheDocument();
+    expect(screen.getByText(t('Conflict'))).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        t(
+          'This resource was modified by another request or the name already exists. Refresh the list and try again.',
+        ),
+      ),
+    ).toBeInTheDocument();
+  });
+});

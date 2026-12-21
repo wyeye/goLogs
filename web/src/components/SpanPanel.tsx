@@ -345,6 +345,16 @@ export function SpanPanel({ span, trace, fromMs, toMs, onOpenLog }: SpanPanelPro
             })}
           </ul>
         ) : null}
+        {moreRelated ? (
+          <button
+            type="button"
+            className="button button-secondary related-logs-more"
+            disabled={related.isFetchingNextPage}
+            onClick={() => void related.fetchNextPage()}
+          >
+            {related.isFetchingNextPage ? t('Loading more...') : t('Load more')}
+          </button>
+        ) : null}
       </section>
     </aside>
   );

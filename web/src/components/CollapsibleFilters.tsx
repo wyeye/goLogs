@@ -25,7 +25,7 @@ export function CollapsibleFilters({
 
   if (!narrow) {
     return (
-      <form className={className} onSubmit={onSubmit} aria-label={t('Filters')}>
+      <form className={className} onSubmit={onSubmit} aria-label={t('Filters')} noValidate>
         {children}
       </form>
     );
@@ -42,7 +42,7 @@ export function CollapsibleFilters({
           {activeCount}
         </span>
       </summary>
-      <form className={className} onSubmit={onSubmit} aria-label={t('Filters')}>
+      <form className={className} onSubmit={onSubmit} aria-label={t('Filters')} noValidate>
         {children}
       </form>
     </details>

@@ -6,6 +6,14 @@ describe('i18n', () => {
     expect(getLang()).toBe('zh-CN');
     expect(t('Log search')).toBe('日志检索');
     expect(t('Load more')).toBe('加载更多');
+    expect(t('Not subscribed')).toBe('未订阅');
+  });
+
+  it('translates storage warning codes', () => {
+    expect(t('catalog_unavailable')).not.toBe('catalog_unavailable');
+    expect(t('hot_table_count_failed')).not.toBe('hot_table_count_failed');
+    expect(t('hot_tables_truncated')).not.toBe('hot_tables_truncated');
+    expect(t('catalog_unavailable')).toContain('应用目录');
   });
 
   it('interpolates parameters', () => {

@@ -1128,3 +1128,91 @@ describe('ops endpoints', () => {
     }
   });
 });
+
+describe('mock alignment with the Go API contract', () => {
+  const window15m = () => ({ from: nowMs - 900_000, to: nowMs });
+
+  it('rejects comma-separated service values instead of splitting them', async () => {
+    const targets = [
+      `/logs?${qs({ ...window15m(), service: 'order-svc,pay-svc' })}`,
+      `/traces?${qs({ from: nowMs - 3_600_000, to: nowMs, service: 'order-svc,pay-svc' })}`,
+      `/ops/chunks?${qs({ from: nowMs - 3_600_000, to: nowMs, service: 'order-svc,pay-svc' })}`,
+      `/stats/overview?${qs({ from: nowMs - 3_600_000, to: nowMs, service: 'order-svc,pay-svc' })}`,
+      `/logs/123?service=order-svc,pay-svc`,
+      `/logs/123/context?service=order-svc,pay-svc`,
+      `/logs/stream?service=order-svc,pay-svc`,
+    ];
+    for (const target of targets) {
+      const result = await failure(target);
+      expect(result.status, target).toBe(400);
+      expect(result.code, target).toBe('INVALID_PARAM');
+      expect(result.details?.param, target).toBe('service');
+    }
+
+    // involved_service is the documented exception: comma-separated is valid.
+    const involved = await ok<TraceListResponse>(
+      `/traces?${qs({
+        from: nowMs - 86_400_000,
+        to: nowMs,
+        involved_service: 'gateway,order-svc',
+        limit: 1,
+      })}`,
+    );
+    expect(Array.isArray(involved.items)).toBe(true);
+  });
+
+  it('rejects ambiguous or non-RFC3339 time parameters', async () => {
+    const cases = [
+      { from: 1735689600, to: nowMs },
+      { from: -1735689600000, to: nowMs },
+      { from: nowMs, to: nowMs },
+      { from: '2025-01-01T10:00:00', to: nowMs },
+      { from: '2025-01-01', to: nowMs },
+    ];
+    for (const item of cases) {
+      const result = await failure(`/logs?${qs(item)}`);
+      expect(result.status, JSON.stringify(item)).toBe(400);
+      expect(result.code, JSON.stringify(item)).toBe('TIME_RANGE_INVALID');
+    }
+  });
+
+  it('limits /ops/chunks to a 24h window', async () => {
+    const tooLarge = await failure(
+      `/ops/chunks?${qs({ from: nowMs - 25 * 3_600_000, to: nowMs })}`,
+    );
+    expect(tooLarge.status).toBe(400);
+    expect(tooLarge.code).toBe('TIME_RANGE_TOO_LARGE');
+    expect(tooLarge.details?.max_window_seconds).toBe(86_400);
+
+    const allowed = await ok<ChunkListResponse>(
+      `/ops/chunks?${qs({ from: nowMs - 24 * 3_600_000, to: nowMs, service: 'order-svc' })}`,
+    );
+    expect(Array.isArray(allowed.items)).toBe(true);
+  });
+
+  it('POST /apps assigns incrementing positive integer ids and initializes appServices', async () => {
+    const before = await ok<AppListResponse>('/apps');
+    const maxBefore = Math.max(...before.items.map((app) => Number(app.id)));
+    const first = await call<App>('/apps', {
+      method: 'POST',
+      body: JSON.stringify({ name: 'auto-id-one' }),
+    });
+    expect(first.status).toBe(201);
+    expect(first.body.id).toMatch(/^[1-9]\d*$/);
+    expect(Number(first.body.id)).toBeGreaterThan(maxBefore);
+    expect(mock.data.appServices.get(first.body.id)).toEqual([]);
+
+    const second = await call<App>('/apps', {
+      method: 'POST',
+      body: JSON.stringify({ name: 'auto-id-two' }),
+    });
+    expect(second.status).toBe(201);
+    expect(Number(second.body.id)).toBe(Number(first.body.id) + 1);
+    expect(mock.data.appServices.get(second.body.id)).toEqual([]);
+
+    const emptyLogs = await ok<LogSearchResponse>(
+      `/logs?${qs({ ...window15m(), app_id: first.body.id })}`,
+    );
+    expect(emptyLogs.items).toEqual([]);
+  });
+});
