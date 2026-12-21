@@ -136,6 +136,8 @@ def test_config_validation_errors():
         {"endpoint": ""},
         {"api_key": ""},
         {"service": ""},
+        {"service": "."},
+        {"service": ".."},
         {"service": "bad service name"},
         {"service": "s" * 129},
         {"endpoint": "localhost:8080"},
@@ -261,6 +263,18 @@ def test_self_diagnostics_are_rate_limited(make_client):
     time.sleep(0.1)
     lines = [line for line in stream.getvalue().splitlines() if "self-monitor" in line]
     assert len(lines) == 1
+
+
+def test_self_diagnostics_not_silenced_by_warn_marker(make_client):
+    stream = io.StringIO()
+    hooks = Hooks(monitor_interval=0.02, stderr=stream)
+    client = make_client(hooks=hooks)
+    client._stats.inc("dropped_queue", 3)
+    assert client.take_dropped_marker() == 3
+    assert wait_until(lambda: "self-monitor" in stream.getvalue(), 3.0)
+    lines = [line for line in stream.getvalue().splitlines() if "self-monitor" in line]
+    assert len(lines) == 1
+    assert "dropped_queue=3" in lines[0]
 
 
 def test_config_rejects_api_key_with_crlf():

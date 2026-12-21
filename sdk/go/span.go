@@ -48,6 +48,12 @@ func noopSpan() *Span {
 	return &Span{kind: KindInternal, startMono: time.Now()}
 }
 
+func (s *Span) noteInternalError() {
+	if s != nil && s.c != nil {
+		s.c.noteInternalError()
+	}
+}
+
 // StartSpan starts a span as a child of the tracing context carried by ctx.
 // Without a parent it starts a root span and decides sampling deterministically
 // from the new trace id (Config.TraceSampleRatio).
@@ -159,7 +165,11 @@ func (s *Span) SetAttr(key string, value any) {
 	if s == nil {
 		return
 	}
-	defer func() { _ = recover() }()
+	defer func() {
+		if recover() != nil {
+			s.noteInternalError()
+		}
+	}()
 	// Canonicalise before taking the lock: user code (String/MarshalJSON) may
 	// panic, and a panic while holding the mutex would deadlock the span.
 	canonical := canonicalValue(value)
@@ -191,7 +201,11 @@ func (s *Span) RecordError(err error) {
 	if s == nil || err == nil {
 		return
 	}
-	defer func() { _ = recover() }()
+	defer func() {
+		if recover() != nil {
+			s.noteInternalError()
+		}
+	}()
 	// Render the error before taking the lock: a panicking Error() must not
 	// leave the mutex held.
 	errType := fmt.Sprintf("%T", err)
@@ -238,7 +252,11 @@ func (s *Span) End() {
 	if s == nil {
 		return
 	}
-	defer func() { _ = recover() }()
+	defer func() {
+		if recover() != nil {
+			s.noteInternalError()
+		}
+	}()
 	s.mu.Lock()
 	if s.ended {
 		s.mu.Unlock()

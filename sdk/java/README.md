@@ -317,7 +317,7 @@ Every option is available on the appenders with the same name and on
 |---|---|---|---|---|
 | endpoint | `endpoint(String)` | `golog.endpoint` | `GOLOG_ENDPOINT` | required |
 | api key | `apiKey(String)` | `golog.api-key` | `GOLOG_API_KEY` | required |
-| service | `service(String)` | `golog.service` | `GOLOG_SERVICE` | required |
+| service | `service(String)` | `golog.service` | `GOLOG_SERVICE` | required; `[A-Za-z0-9._-]{1,128}`, not `.` or `..` |
 | instance | `instance(String)` | `golog.instance` | `GOLOG_INSTANCE` | host name |
 | env / version | `env`, `version` | `golog.env`, `golog.version` | `GOLOG_ENV`, `GOLOG_VERSION` | empty |
 | host | `host(String)` | `golog.host` | `GOLOG_HOST` | host name |
@@ -347,9 +347,10 @@ throws `IllegalArgumentException`; logging paths never throw.
 **Queue and drop policy.** A bounded `ArrayBlockingQueue` per record kind;
 enqueueing is non-blocking. When the queue is full, `DEBUG`/`INFO` are dropped
 and counted; `WARN` and above may use a 10% reserve, then they are dropped and
-counted as well. Drops are reported by the rate-limited self-monitor on
-`System.err` (one line per 60 s) and as `fields.dropped` on the next accepted
-record.
+counted as well. Queue-full, retry and rejected drops are all combined and
+reported by the rate-limited self-monitor on `System.err` (one line per 60 s)
+and as `fields.dropped` on the next accepted `WARN`+ record (the marker is put
+before user fields so the 64-field limit cannot drop it).
 
 **Batching and delivery.** One daemon sender thread (`golog-sender`) batches by
 records, bytes and flush interval and POSTs to `/api/v1/ingest/logs`
@@ -386,7 +387,7 @@ or when they failed and `alwaysReportErrorSpans` is enabled.
 
 **Stats.** `Golog.get().stats()` returns `enqueued`, `droppedQueue`,
 `droppedRetry`, `droppedRejected`, `sentBatches`, `sentRecords`, `retries`,
-`queued` and `lastError`.
+`queued`, `internalErrors` and `lastError`.
 
 ## Extension points (servlet / Spring modules)
 
@@ -451,7 +452,7 @@ Per request it
    ran, the span is **renamed** to `<METHOD> <bestMatchingPattern>` (via
    `Span.updateName`) so span names stay low cardinality;
 3. sets the `X-Trace-Id` response header **before** the chain runs;
-4. records `http.method`, `http.target`, `http.route` and `http.status_code`;
+4. records `http.method`, `http.target` (path only, no query/userinfo), `http.route` (when a route template is known) and `http.status_code`;
    `>= 500` and thrown exceptions mark the span ERROR (exceptions are re-thrown
    unchanged);
 5. for asynchronous requests (`isAsyncStarted()`) ends the span from an

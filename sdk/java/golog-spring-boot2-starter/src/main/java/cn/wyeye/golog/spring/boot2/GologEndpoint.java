@@ -13,7 +13,7 @@ import java.util.Map;
  * (docs/sdk-design.md §1.8, §3).
  *
  * <p>Exposes the SDK counters ({@code enqueued}, {@code dropped_queue},
- * {@code dropped_retry}, {@code dropped_rejected}, {@code sent_batches},
+ * {@code dropped_retry}, {@code dropped_rejected}, {@code internal_errors}, {@code sent_batches},
  * {@code sent_records}, {@code retry_count}, {@code queued},
  * {@code last_error}) plus the effective {@code service}, {@code instance} and
  * {@code enabled} flag. Expose it with
@@ -39,6 +39,7 @@ public class GologEndpoint {
             out.put("dropped_retry", Long.valueOf(stats.droppedRetry()));
             out.put("dropped_rejected", Long.valueOf(stats.droppedRejected()));
             out.put("dropped_total", Long.valueOf(stats.droppedTotal()));
+            out.put("internal_errors", Long.valueOf(stats.internalErrors()));
             out.put("sent_batches", Long.valueOf(stats.sentBatches()));
             out.put("sent_records", Long.valueOf(stats.sentRecords()));
             out.put("retry_count", Long.valueOf(stats.retries()));

@@ -3,7 +3,7 @@
 [English](README.md) | 简体中文
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/github/v/release/wyeye/goLogs?sort=semver)](https://github.com/wyeye/goLogs/releases/tag/v0.1.0)
+[![Release](https://img.shields.io/github/v/release/wyeye/goLogs?sort=semver)](https://github.com/wyeye/goLogs/releases)
 [![Go Reference](https://pkg.go.dev/badge/github.com/wyeye/goLogs/sdk/go.svg)](https://pkg.go.dev/github.com/wyeye/goLogs/sdk/go)
 [![Maven Central](https://img.shields.io/maven-central/v/io.github.wyeye/golog-core?label=Maven%20Central)](https://central.sonatype.com/namespace/io.github.wyeye)
 [![PyPI](https://img.shields.io/pypi/v/golog-sdk?label=PyPI)](https://pypi.org/project/golog-sdk/)
@@ -151,7 +151,7 @@ make e2e
   ```
 - **Node.js**（pino + Fastify + 出站 `fetch`，详见 [sdk/node/README.md](sdk/node/README.md)）：
   ```ts
-  import * as golog from '@wyeye/golog-sdk';        // 装 tarball / npmjs 包时为 'golog-sdk'
+  import * as golog from '@wyeye/golog-sdk';
   import { createPinoStream } from '@wyeye/golog-sdk/pino';
   import { gologFastify } from '@wyeye/golog-sdk/fastify';
   golog.init();                                  // 读 GOLOG_*
@@ -200,7 +200,7 @@ make e2e
 
   即使包已设为公开，GitHub Packages 仍要求带 `read:packages` 权限的 Token；上面的 `GITHUB_TOKEN` 就是任一个满足该权限的 Token。
 
-  免登录替代方案：直接安装 `sdk/node/v0.1.0` Release 上附带的 tarball：`npm i https://github.com/wyeye/goLogs/releases/download/sdk/node/v0.1.0/golog-sdk-0.1.0.tgz`（该 tarball 仍使用不带 scope 的包名 `golog-sdk`，导入路径相应为 `golog-sdk`）。后续会继续发布到公网 npmjs（届时为 `npm i golog-sdk`）；核心零运行时依赖，适配器位于 `@wyeye/golog-sdk/pino`、`/fastify`、`/http`、`/fetch`。
+  免登录替代方案：直接安装 `sdk/node/v0.1.0` Release 上附带的 tarball：`npm i https://github.com/wyeye/goLogs/releases/download/sdk/node/v0.1.0/wyeye-golog-sdk-0.1.0.tgz`（该 tarball 的包名仍是 `@wyeye/golog-sdk`，导入路径不变）。配置 `NPM_TOKEN` 后可选发布到公网 npmjs 时也使用同一个包名 `@wyeye/golog-sdk`；核心零运行时依赖，适配器位于 `@wyeye/golog-sdk/pino`、`/fastify`、`/http`、`/fetch`。
 - **容器镜像（GHCR，`linux/amd64` + `linux/arm64`）**：`docker pull ghcr.io/wyeye/gologs:0.1.0`
 
 完整接入一页纸与版本兼容矩阵见 [docs/sdk-quickstart.md](docs/sdk-quickstart.md)，SDK 详细设计见 [docs/sdk-design.md](docs/sdk-design.md)。

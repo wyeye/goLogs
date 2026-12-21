@@ -56,6 +56,7 @@ class SelfMonitorTest {
         assertTrue(first.contains("self-monitor"), first);
         assertTrue(first.contains("enqueued="), first);
         assertTrue(first.contains("dropped_queue="), first);
+        assertTrue(first.contains("internal_errors="), first);
         assertTrue(first.contains("last_error="), first);
 
         assertFalse(monitor.report(false), "the second report is rate limited");

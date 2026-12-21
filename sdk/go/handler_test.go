@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -435,5 +436,103 @@ func TestHandlerResource(t *testing.T) {
 	}
 	if body.BatchID != reqs[0].header.Get("X-Golog-Batch-Id") {
 		t.Errorf("batch_id %q != header %q", body.BatchID, reqs[0].header.Get("X-Golog-Batch-Id"))
+	}
+}
+
+func TestHandlerDroppedMarkerOnNextWarn(t *testing.T) {
+	fc := newFakeCollector(t)
+	c := newTestClient(t, fc, nil)
+	logger := slog.New(c.Handler())
+	c.noteDroppedQueue(3)
+
+	logger.Info("info must not consume the marker")
+	attrs := make([]any, 0, 160)
+	for i := 0; i < 80; i++ {
+		attrs = append(attrs, fmt.Sprintf("k%02d", i), i)
+	}
+	logger.Warn("warn carries marker", attrs...)
+
+	recs := flushLogs(t, c, fc)
+	byMsg := map[string]map[string]any{}
+	for _, r := range recs {
+		byMsg[r["msg"].(string)] = r
+	}
+	if fields := fieldsOf(t, byMsg["info must not consume the marker"]); fields != nil {
+		if _, ok := fields["dropped"]; ok {
+			t.Fatalf("INFO consumed the drop marker: %v", fields)
+		}
+	}
+	fields := fieldsOf(t, byMsg["warn carries marker"])
+	if got, ok := fields["dropped"]; !ok || got != float64(3) {
+		t.Fatalf("WARN fields.dropped = %#v (ok=%v), want 3; fields=%v", got, ok, fields)
+	}
+	if len(fields) > MaxFieldsKeys {
+		t.Fatalf("fields count = %d, want <= %d", len(fields), MaxFieldsKeys)
+	}
+	// The marker is consumed once.
+	logger.Warn("second warn")
+	recs = flushLogs(t, c, fc)
+	last := recs[len(recs)-1]
+	if fields := fieldsOf(t, last); fields != nil {
+		if _, ok := fields["dropped"]; ok {
+			t.Fatalf("marker attached twice: %v", fields)
+		}
+	}
+}
+
+func TestHandlerDroppedMarkerCoversRejectedAndRetryDrops(t *testing.T) {
+	t.Run("rejected", func(t *testing.T) {
+		fc := newFakeCollector(t)
+		fc.respondWith(func(call int, _ capturedRequest, w http.ResponseWriter) {
+			if call == 1 {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = w.Write([]byte(`{"accepted":1}`))
+		})
+		c := newTestClient(t, fc, nil)
+		logger := slog.New(c.Handler())
+		logger.Info("rejected record")
+		waitFor(t, 2*time.Second, "rejected drop", func() bool { return c.Stats().DroppedRejected == 1 })
+		logger.Warn("after rejection")
+		recs := flushLogs(t, c, fc)
+		last := recs[len(recs)-1]
+		if got := fieldsOf(t, last)["dropped"]; got != float64(1) {
+			t.Fatalf("dropped = %#v, want 1", got)
+		}
+	})
+	t.Run("retry", func(t *testing.T) {
+		fc := newFakeCollector(t)
+		fc.respondWith(func(_ int, _ capturedRequest, w http.ResponseWriter) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		})
+		c := newTestClient(t, fc, func(cfg *Config) { cfg.DisableRetries = true })
+		logger := slog.New(c.Handler())
+		logger.Info("retry dropped record")
+		waitFor(t, 2*time.Second, "retry drop", func() bool { return c.Stats().DroppedRetry == 1 })
+		logger.Warn("after retry drop")
+		recs := flushLogs(t, c, fc)
+		last := recs[len(recs)-1]
+		if got := fieldsOf(t, last)["dropped"]; got != float64(1) {
+			t.Fatalf("dropped = %#v, want 1", got)
+		}
+	})
+}
+
+func TestHandlerRecoverCountsInternalErrors(t *testing.T) {
+	fc := newFakeCollector(t)
+	c := newTestClient(t, fc, nil)
+	rec := slog.NewRecord(time.Now(), slog.LevelError, "panics", 0)
+	rec.AddAttrs(slog.Any("bad", panickyJSON{}))
+	if err := c.Handler().Handle(context.Background(), rec); err != nil {
+		t.Fatalf("Handle returned %v, want nil", err)
+	}
+	stats := c.Stats()
+	if stats.InternalErrors != 1 {
+		t.Fatalf("InternalErrors = %d, want 1", stats.InternalErrors)
+	}
+	if stats.Enqueued != 0 {
+		t.Fatalf("panicking record must not be enqueued: %+v", stats)
 	}
 }

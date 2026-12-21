@@ -75,6 +75,7 @@ public class GologRestTemplateInterceptor implements ClientHttpRequestIntercepto
             }
             span.setAttribute("http.method", method);
             span.setAttribute("http.host", host(uri));
+            span.setAttribute("http.target", Peer.target(uri));
             annotatePeer(span, uri);
             inject(tracer, span, request);
             ClientHttpResponse response = execution.execute(request, body);

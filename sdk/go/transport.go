@@ -88,9 +88,11 @@ func (c *Client) runSender() {
 		// Each drain request forces at most one round: forcing on every loop
 		// iteration would burn the whole retry budget in milliseconds during an
 		// outage (N-02).
-		forced := 0
 		if closing {
-			forced = len(c.pending)
+			if len(c.pending) > 0 {
+				c.dispatchPendingRound()
+				progress = true
+			}
 		} else {
 			newDrain := false
 			for _, req := range drains {
@@ -99,14 +101,10 @@ func (c *Client) runSender() {
 					newDrain = true
 				}
 			}
-			if newDrain {
-				forced = len(c.pending)
+			if newDrain && len(c.pending) > 0 {
+				c.dispatchPendingRound()
+				progress = true
 			}
-		}
-		for forced > 0 && len(c.pending) > 0 {
-			forced--
-			c.dispatch(c.shiftPending())
-			progress = true
 		}
 		for len(c.pending) > 0 {
 			b := c.pending[0]
@@ -186,7 +184,9 @@ func (c *Client) runSender() {
 			idle := cur == nil && !hasCarry && c.logQ.length() == 0 && c.spanQ.length() == 0
 			if idle && !c.pastDeadline() {
 				for len(c.pending) > 0 && !c.pastDeadline() {
-					c.dispatch(c.shiftPending())
+					if !c.dispatchPendingRound() {
+						break
+					}
 				}
 			}
 			finished := idle && len(c.pending) == 0
@@ -198,7 +198,7 @@ func (c *Client) runSender() {
 			}
 			if c.pastDeadline() {
 				if hasCarry {
-					c.droppedRetry.Add(1)
+					c.noteDroppedRetry(1)
 					hasCarry = false
 				}
 				c.abandonQueued()
@@ -310,16 +310,16 @@ func (c *Client) abandonQueued() {
 		if _, ok := c.logQ.pop(); !ok {
 			break
 		}
-		c.droppedRetry.Add(1)
+		c.noteDroppedRetry(1)
 	}
 	for {
 		if _, ok := c.spanQ.pop(); !ok {
 			break
 		}
-		c.droppedRetry.Add(1)
+		c.noteDroppedRetry(1)
 	}
 	for _, b := range c.pending {
-		c.droppedRetry.Add(uint64(len(b.items)))
+		c.noteDroppedRetry(uint64(len(b.items)))
 	}
 	c.pending = nil
 	c.pendingBytes = 0
@@ -332,6 +332,42 @@ func (c *Client) shiftPending() *batch {
 	c.pending = c.pending[1:]
 	c.pendingBytes -= b.size
 	return b
+}
+
+// removePending removes b by identity from the retry list. It is used by
+// dispatchPendingRound so a batch re-queued or split during the round is not
+// attempted a second time in that same round.
+func (c *Client) removePending(b *batch) bool {
+	for i, p := range c.pending {
+		if p != b {
+			continue
+		}
+		copy(c.pending[i:], c.pending[i+1:])
+		c.pending[len(c.pending)-1] = nil
+		c.pending = c.pending[:len(c.pending)-1]
+		c.pendingBytes -= b.size
+		return true
+	}
+	return false
+}
+
+// dispatchPendingRound takes a snapshot of the pending retry list and performs
+// one delivery attempt for every batch in it. Batches created by 413 splits or
+// retry scheduling during the round wait for a later round.
+func (c *Client) dispatchPendingRound() bool {
+	if len(c.pending) == 0 {
+		return false
+	}
+	snapshot := append([]*batch(nil), c.pending...)
+	progress := false
+	for _, b := range snapshot {
+		if !c.removePending(b) {
+			continue
+		}
+		c.dispatch(b)
+		progress = true
+	}
+	return progress
 }
 
 // pushPending adds a batch to the bounded retry list, keeping the list sorted
@@ -364,7 +400,7 @@ func (c *Client) pushPending(b *batch) {
 		c.pending[0] = nil
 		c.pending = c.pending[1:]
 		c.pendingBytes -= old.size
-		c.droppedRetry.Add(uint64(len(old.items)))
+		c.noteDroppedRetry(uint64(len(old.items)))
 	}
 }
 
@@ -377,16 +413,16 @@ func (c *Client) dispatch(b *batch) {
 		c.sentBatches.Add(1)
 		c.sentRecords.Add(uint64(len(b.items)))
 		if res.rejected > 0 {
-			c.droppedRejected.Add(uint64(res.rejected))
+			c.noteDroppedRejected(uint64(res.rejected))
 			c.setLastError("%d record(s) rejected by collector", res.rejected)
 		}
 	case res.status == http.StatusBadRequest:
 		// Whole batch invalid: drop, never retry.
-		c.droppedRejected.Add(uint64(len(b.items)))
+		c.noteDroppedRejected(uint64(len(b.items)))
 		c.setLastError("batch dropped: %s", res.describe())
 	case res.status == http.StatusUnauthorized || res.status == http.StatusForbidden:
 		// Invalid/revoked key or disabled app: drop and slow the sender down.
-		c.droppedRejected.Add(uint64(len(b.items)))
+		c.noteDroppedRejected(uint64(len(b.items)))
 		c.pausedUntil = c.h.now().Add(c.h.authPause)
 		c.setLastError("batch dropped and sender paused: %s", res.describe())
 	case res.status == http.StatusRequestEntityTooLarge:
@@ -405,7 +441,7 @@ func (c *Client) dispatch(b *batch) {
 	case res.status >= 400 && res.status < 500:
 		// Any other 4xx (404, 405, 415, 422, …) is a caller error: retrying
 		// cannot succeed, so the batch is dropped as rejected.
-		c.droppedRejected.Add(uint64(len(b.items)))
+		c.noteDroppedRejected(uint64(len(b.items)))
 		c.setLastError("batch rejected: %s", res.describe())
 	default:
 		// Unexpected status (for example an unfollowed redirect): retry.
@@ -418,7 +454,7 @@ func (c *Client) dispatch(b *batch) {
 // a single record that is still too large is dropped.
 func (c *Client) splitTooLarge(b *batch) {
 	if len(b.items) <= 1 {
-		c.droppedRejected.Add(uint64(len(b.items)))
+		c.noteDroppedRejected(uint64(len(b.items)))
 		c.setLastError("record dropped: too large for the collector")
 		return
 	}
@@ -449,12 +485,12 @@ func (c *Client) scheduleRetry(b *batch, delay time.Duration) {
 	if c.closed.Load() {
 		// During shutdown a failed batch is given up immediately so that
 		// Close cannot hang on a broken collector.
-		c.droppedRetry.Add(uint64(len(b.items)))
+		c.noteDroppedRetry(uint64(len(b.items)))
 		return
 	}
 	b.attempts++
 	if b.attempts > c.cfg.MaxRetries {
-		c.droppedRetry.Add(uint64(len(b.items)))
+		c.noteDroppedRetry(uint64(len(b.items)))
 		c.setLastError("batch dropped after %d retries", c.cfg.MaxRetries)
 		return
 	}
@@ -471,7 +507,7 @@ func (c *Client) scheduleRetry(b *batch, delay time.Duration) {
 	// check must include the delay, otherwise a huge Retry-After keeps an
 	// already too old batch alive (N-09).
 	if now.Sub(b.created) > c.cfg.MaxRetryAge || now.Add(delay).Sub(b.created) > c.cfg.MaxRetryAge {
-		c.droppedRetry.Add(uint64(len(b.items)))
+		c.noteDroppedRetry(uint64(len(b.items)))
 		c.setLastError("batch dropped: older than %v", c.cfg.MaxRetryAge)
 		return
 	}

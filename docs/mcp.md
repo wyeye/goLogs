@@ -86,14 +86,16 @@ JSON-RPC 错误码仅用于**协议级**问题：
 
 ### 3.0 应用过滤（`app_id`）
 
-`search_logs`、`search_traces`、`list_services` 支持可选的 `app_id`（十进制字符串或整数）。解析与展开
-使用与页面接口**同一份实现**（`queryparams.ResolveAppFilter`），结果与页面一致，规则见 `docs/api.md`
-§3.1「应用过滤」：`app_id` 展开为该应用在 Catalog 中登记的服务，与 `service` 同时给出时取交集，应用无服务
-时返回空结果，服务数超过 10 且未用 `service` 收窄时返回 `400 INVALID_PARAM`；`list_services` 只列出该应用的
-服务。
+`search_logs`、`search_traces`、`list_services` 支持可选的 `app_id`（十进制字符串或整数），但两者的过滤路径不同：
 
-展开后的服务名与显式传入的 `service` 一样经过 §4.2 的范围校验，因此对受限 token，应用里含范围外服务时
-返回 `403 FORBIDDEN_SERVICE`（用 `service` 收窄到范围内即可），MCP 没有额外的特殊处理。
+- `search_logs`、`search_traces`：解析与展开使用与页面接口**同一份实现**（`queryparams.ResolveAppFilter`），
+  规则见 `docs/api.md` §3.1「应用过滤」：`app_id` 展开为该应用在 Catalog 中登记的服务，与 `service` 同时给出时
+  取交集，应用无服务时返回空结果，服务数超过 10 且未用 `service` 收窄时返回 `400 INVALID_PARAM`。展开后的
+  服务名与显式传入的 `service` 一样经过 §4.2 的范围校验，因此对受限 token，应用里含范围外服务时返回
+  `403 FORBIDDEN_SERVICE`（用 `service` 收窄到范围内即可），MCP 没有额外的特殊处理。
+- `list_services`：`app_id` 直接按应用过滤 Catalog 服务列表，再由 §4.2 的令牌范围装饰器取交集；不展开成
+  `service` 列表，也不触发上述 `400`/`403`，成功时返回 `200`，结果只包含该应用且在令牌范围内的服务
+  （应用无服务或全部越权时返回空列表）。
 
 ### 3.1 MCP 特有的三处差异
 

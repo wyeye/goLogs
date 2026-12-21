@@ -607,6 +607,36 @@ def test_flush_timeout_does_not_bypass_retry_backoff(make_client):
     assert client.close(0.5) is True
 
 
+def test_forced_round_attempts_each_pending_batch_once(fake_clock):
+    """Flush/Close forced rounds use a snapshot, so a 503/413 retry is not
+    dispatched again in the same round."""
+    from golog._sender import _FlushWaiter
+
+    stats = Stats()
+    calls = []
+
+    def post(path, body, batch_id):
+        calls.append(batch_id)
+        return Result(status=413)
+
+    sender = _sender(
+        cfg={"max_retries": 10},
+        hooks=Hooks(clock=fake_clock, post=post),
+        stats=stats,
+    )
+    batch = Batch("log", new_batch_id(), [b"a", b"b"], 2, fake_clock.now)
+    sender._push_pending(batch)
+    waiter = _FlushWaiter()
+    sender._flush_waiters.append(waiter)
+    sender._tick()
+    # One attempt split the batch into two pending halves; neither half may be
+    # retried inside the same forced round.
+    assert len(calls) == 1
+    assert len(sender._pending) == 2
+    assert stats.snapshot()["dropped_retry"] == 0
+    assert waiter.force is False
+
+
 def test_tick_reports_more_ready_work(fake_clock):
     """HI-23: _tick() tells the run loop to continue without sleeping."""
     sender = _sender(

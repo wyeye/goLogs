@@ -72,6 +72,8 @@ class ConfigTest {
         assertThrows(IllegalArgumentException.class, () -> minimal().apiKey("k\r\n").build());
         assertThrows(IllegalArgumentException.class, () -> minimal().endpoint("not a url").build());
         assertThrows(IllegalArgumentException.class, () -> minimal().service("bad service!").build());
+        assertThrows(IllegalArgumentException.class, () -> minimal().service(".").build());
+        assertThrows(IllegalArgumentException.class, () -> minimal().service("..").build());
         assertThrows(IllegalArgumentException.class, () -> minimal().queueSize(0).build());
         assertThrows(IllegalArgumentException.class, () -> minimal().batchMaxRecords(0).build());
         assertThrows(IllegalArgumentException.class, () -> minimal().batchMaxRecords(5001).build());

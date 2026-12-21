@@ -84,8 +84,13 @@ type Config struct {
 	// Timeout is the per-request HTTP timeout. Default 5s.
 	Timeout time.Duration
 	// MaxRetries is the number of retries per batch before it is dropped.
-	// Default 5.
+	// Default 5. Because 0 is also the zero value of an omitted field, an
+	// explicit MaxRetries: 0 keeps the default; set DisableRetries to true
+	// (or GOLOG_MAX_RETRIES=0) to disable retries.
 	MaxRetries int
+	// DisableRetries explicitly disables retries (equivalent to MaxRetries 0)
+	// without changing the meaning of an omitted MaxRetries field.
+	DisableRetries bool
 	// MaxRetryAge drops a batch that could not be delivered within this age.
 	// Default 2min.
 	MaxRetryAge time.Duration
@@ -109,6 +114,10 @@ type Config struct {
 	// Logger receives SDK self-diagnostics (rate limited to one summary per
 	// 60s). Default: a text logger on stderr.
 	Logger *slog.Logger
+
+	// maxRetriesSet records that ConfigFromEnv saw GOLOG_MAX_RETRIES, so an
+	// explicit 0 from the environment is not mistaken for an omitted value.
+	maxRetriesSet bool
 }
 
 // Bool returns a pointer to v, for Config fields that default to true.
@@ -163,7 +172,12 @@ func normalize(cfg Config) (Config, error) {
 	if cfg.Timeout == 0 {
 		cfg.Timeout = def.Timeout
 	}
-	if cfg.MaxRetries == 0 {
+	if cfg.DisableRetries {
+		if cfg.MaxRetries < 0 {
+			return cfg, fmt.Errorf("golog: invalid MaxRetries %d: must be >= 0", cfg.MaxRetries)
+		}
+		cfg.MaxRetries = 0
+	} else if cfg.MaxRetries == 0 && !cfg.maxRetriesSet {
 		cfg.MaxRetries = def.MaxRetries
 	}
 	if cfg.MaxRetryAge == 0 {
@@ -210,6 +224,9 @@ func normalize(cfg Config) (Config, error) {
 	}
 	if cfg.Service == "" {
 		return cfg, errors.New("golog: Service is required")
+	}
+	if cfg.Service == "." || cfg.Service == ".." {
+		return cfg, fmt.Errorf("golog: invalid Service %q: must not be \".\" or \"..\"", cfg.Service)
 	}
 	if len(cfg.Service) > 128 || !serviceRe.MatchString(cfg.Service) {
 		return cfg, fmt.Errorf("golog: invalid Service %q: want 1..128 chars of [A-Za-z0-9._-]", cfg.Service)
@@ -318,8 +335,13 @@ func ConfigFromEnv() (Config, error) {
 	if cfg.QueueSize, err = envInt(envQueueSize, 0); err != nil {
 		return cfg, err
 	}
-	if cfg.MaxRetries, err = envInt(envMaxRetries, 0); err != nil {
-		return cfg, err
+	if v := strings.TrimSpace(os.Getenv(envMaxRetries)); v != "" {
+		n, perr := strconv.Atoi(v)
+		if perr != nil {
+			return cfg, fmt.Errorf("golog: %s: %w", envMaxRetries, perr)
+		}
+		cfg.MaxRetries = n
+		cfg.maxRetriesSet = true
 	}
 	if cfg.FlushInterval, err = envDuration(envFlushInterval, 0); err != nil {
 		return cfg, err

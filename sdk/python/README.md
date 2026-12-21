@@ -72,7 +72,7 @@ vectors; the test-suite runs every case against this SDK's encoder).
 |---|---|---|---|
 | `endpoint` | `GOLOG_ENDPOINT` | required | Collector base URL |
 | `api_key` | `GOLOG_API_KEY` | required | write key (`gl_<env>_<random>`) |
-| `service` | `GOLOG_SERVICE` | required | service name (`[A-Za-z0-9._-]{1,128}`) |
+| `service` | `GOLOG_SERVICE` | required | service name (`[A-Za-z0-9._-]{1,128}`, not `.` or `..`) |
 | `instance` | `GOLOG_INSTANCE` | `<hostname>-<pid>` | instance name (recomputed after `fork`) |
 | `env` / `version` | `GOLOG_ENV` / `GOLOG_VERSION` | empty | deployment labels |
 | `min_level` | `GOLOG_MIN_LEVEL` | `INFO` | drop records below this level |
@@ -148,7 +148,7 @@ installed.  Every server adapter:
 - extracts inbound `traceparent` (new span parent = inbound span id, same trace,
   same sampling decision),
 - writes `X-Trace-Id: <trace_id>` on the response,
-- records `http.method`, `http.target` (path only; the query string is never recorded), `http.status_code` and marks the span
+- records `http.method`, `http.target` (path only; the query string is never recorded), `http.route` (route template when available), `http.status_code` and marks the span
   ERROR for 5xx or unhandled exceptions,
 - makes the SERVER span the **current** context for the whole request, so
   `logging` records written inside the view/middleware carry the request's

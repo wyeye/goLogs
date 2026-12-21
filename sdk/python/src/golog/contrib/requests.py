@@ -88,5 +88,3 @@ def uninstrument() -> None:
     _original_send = None
     _PEER_SERVICE = None
     _PATCHED = False
-#: Optional logical service name recorded as peer.service on every CLIENT span.
-_PEER_SERVICE: Optional[str] = None

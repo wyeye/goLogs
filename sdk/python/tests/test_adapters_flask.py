@@ -63,6 +63,7 @@ def test_route_template_span_and_propagation(flask_app):
     assert span["attrs"] == {
         "http.method": "GET",
         "http.target": "/items/7",
+        "http.route": "/items/<int:item_id>",
         "http.status_code": 200,
     }
     # Adapters report spans only; they log nothing themselves.

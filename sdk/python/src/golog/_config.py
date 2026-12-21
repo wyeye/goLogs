@@ -218,6 +218,8 @@ class Config:
             raise ValueError("golog: api_key must not contain CR/LF")
         if not self.service:
             raise ValueError("golog: service is required (GOLOG_SERVICE)")
+        if self.service in (".", ".."):
+            raise ValueError("golog: service must not be '.' or '..'")
         if not _SERVICE_RE.match(self.service):
             raise ValueError(
                 "golog: service must be 1..128 characters of [A-Za-z0-9._-], got %r"

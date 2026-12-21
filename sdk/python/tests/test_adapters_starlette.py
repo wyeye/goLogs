@@ -89,6 +89,7 @@ def test_route_template_span_and_propagation(fastapi_setup):
     assert span["attrs"] == {
         "http.method": "GET",
         "http.target": "/items/42",
+        "http.route": "/items/{item_id}",
         "http.status_code": 200,
     }
 

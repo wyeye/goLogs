@@ -178,4 +178,5 @@ class GologMiddleware:
         if not route or route == "<unmatched>":
             return
         method = str(getattr(request, "method", "GET") or "GET").upper()
+        span.set_attribute("http.route", route)
         span.update_name("%s %s" % (method, route))

@@ -7,7 +7,7 @@ package cn.wyeye.golog;
 public final class Stats {
 
     /** An all-zero snapshot. */
-    public static final Stats EMPTY = new Stats(0, 0, 0, 0, 0, 0, 0, 0, "");
+    public static final Stats EMPTY = new Stats(0, 0, 0, 0, 0, 0, 0, 0, "", 0);
 
     private final long enqueued;
     private final long droppedQueue;
@@ -18,10 +18,19 @@ public final class Stats {
     private final long retries;
     private final int queued;
     private final String lastError;
+    private final long internalErrors;
 
-    /** Creates a snapshot. */
+    /** Creates a snapshot (backwards-compatible constructor without internal errors). */
     public Stats(long enqueued, long droppedQueue, long droppedRetry, long droppedRejected,
                  long sentBatches, long sentRecords, long retries, int queued, String lastError) {
+        this(enqueued, droppedQueue, droppedRetry, droppedRejected, sentBatches,
+                sentRecords, retries, queued, lastError, 0L);
+    }
+
+    /** Creates a snapshot including SDK internal errors. */
+    public Stats(long enqueued, long droppedQueue, long droppedRetry, long droppedRejected,
+                 long sentBatches, long sentRecords, long retries, int queued, String lastError,
+                 long internalErrors) {
         this.enqueued = enqueued;
         this.droppedQueue = droppedQueue;
         this.droppedRetry = droppedRetry;
@@ -31,6 +40,7 @@ public final class Stats {
         this.retries = retries;
         this.queued = queued;
         this.lastError = lastError == null ? "" : lastError;
+        this.internalErrors = internalErrors;
     }
 
     /** Records accepted into the queue. */
@@ -78,6 +88,11 @@ public final class Stats {
         return lastError;
     }
 
+    /** SDK internal failures swallowed on logging/span paths. */
+    public long internalErrors() {
+        return internalErrors;
+    }
+
     /** Total dropped records (queue + retry + rejected). */
     public long droppedTotal() {
         return droppedQueue + droppedRetry + droppedRejected;
@@ -93,6 +108,7 @@ public final class Stats {
                 + ", sent_records=" + sentRecords
                 + ", retry_count=" + retries
                 + ", queued=" + queued
+                + ", internal_errors=" + internalErrors
                 + ", last_error=\"" + lastError + "\"}";
     }
 }

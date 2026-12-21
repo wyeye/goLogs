@@ -3,7 +3,7 @@
 English | [简体中文](README.zh-CN.md)
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/github/v/release/wyeye/goLogs?sort=semver)](https://github.com/wyeye/goLogs/releases/tag/v0.1.0)
+[![Release](https://img.shields.io/github/v/release/wyeye/goLogs?sort=semver)](https://github.com/wyeye/goLogs/releases)
 [![Go Reference](https://pkg.go.dev/badge/github.com/wyeye/goLogs/sdk/go.svg)](https://pkg.go.dev/github.com/wyeye/goLogs/sdk/go)
 [![Maven Central](https://img.shields.io/maven-central/v/io.github.wyeye/golog-core?label=Maven%20Central)](https://central.sonatype.com/namespace/io.github.wyeye)
 [![PyPI](https://img.shields.io/pypi/v/golog-sdk?label=PyPI)](https://pypi.org/project/golog-sdk/)
@@ -151,7 +151,7 @@ Onboarding any service takes three steps:
   ```
 - **Node.js** (pino + Fastify + outbound `fetch`; see [sdk/node/README.md](sdk/node/README.md)):
   ```ts
-  import * as golog from '@wyeye/golog-sdk';     // tarball / npmjs installs: 'golog-sdk'
+  import * as golog from '@wyeye/golog-sdk';
   import { createPinoStream } from '@wyeye/golog-sdk/pino';
   import { gologFastify } from '@wyeye/golog-sdk/fastify';
   golog.init();                                  // reads GOLOG_*
@@ -200,7 +200,7 @@ All SDKs share protocol **v1** ([docs/protocol.md](docs/protocol.md)) and are ve
 
   Even when the package is public, GitHub Packages requires a token carrying the `read:packages` scope; `GITHUB_TOKEN` above is any such token. The package page is [github.com/wyeye/goLogs/packages](https://github.com/wyeye/goLogs/packages).
 
-  Zero-auth alternative: install the tarball published with the `sdk/node/v0.1.0` release — `npm i https://github.com/wyeye/goLogs/releases/download/sdk/node/v0.1.0/golog-sdk-0.1.0.tgz` (that tarball keeps the unscoped `golog-sdk` name, so it imports as `golog-sdk`). Publishing to public npmjs (`npm i golog-sdk`) will follow; the core has zero runtime dependencies and the adapters live on `@wyeye/golog-sdk/pino`, `/fastify`, `/http`, `/fetch`.
+  Zero-auth alternative: install the tarball published with the `sdk/node/v0.1.0` release — `npm i https://github.com/wyeye/goLogs/releases/download/sdk/node/v0.1.0/wyeye-golog-sdk-0.1.0.tgz` (the tarball keeps the `@wyeye/golog-sdk` package name, so imports stay `@wyeye/golog-sdk`). The optional public npmjs publish uses the same `@wyeye/golog-sdk` package name once `NPM_TOKEN` is configured; the core has zero runtime dependencies and the adapters live on `@wyeye/golog-sdk/pino`, `/fastify`, `/http`, `/fetch`.
 - **Container Image (GHCR, `linux/amd64` + `linux/arm64`)**: `docker pull ghcr.io/wyeye/gologs:0.1.0`
 
 See [docs/sdk-quickstart.md](docs/sdk-quickstart.md) for the one-page onboarding checklist & compatibility matrix, and [docs/sdk-design.md](docs/sdk-design.md) for full SDK internals.

@@ -243,6 +243,8 @@ func TestNewValidation(t *testing.T) {
 		{"bad url", func(c *Config) { c.Endpoint = "://x" }},
 		{"missing key", func(c *Config) { c.APIKey = "" }},
 		{"missing service", func(c *Config) { c.Service = "" }},
+		{"dot service", func(c *Config) { c.Service = "." }},
+		{"dotdot service", func(c *Config) { c.Service = ".." }},
 		{"bad service", func(c *Config) { c.Service = "bad service!" }},
 		{"long service", func(c *Config) { c.Service = string(bytes.Repeat([]byte("a"), 129)) }},
 		{"bad ratio", func(c *Config) { c.TraceSampleRatio = Float64(1.5) }},
@@ -346,6 +348,51 @@ func TestConfigFromEnv(t *testing.T) {
 	if _, err := ConfigFromEnv(); err == nil {
 		t.Fatal("expected an error for a malformed level")
 	}
+}
+
+func TestMaxRetriesExplicitZero(t *testing.T) {
+	base := func() Config {
+		return Config{Endpoint: "https://x.example", APIKey: "k", Service: "svc"}
+	}
+	// Omitted MaxRetries keeps the documented default (backward compatible).
+	c, err := New(base())
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if c.cfg.MaxRetries != DefaultMaxRetries {
+		t.Fatalf("default MaxRetries = %d, want %d", c.cfg.MaxRetries, DefaultMaxRetries)
+	}
+	_ = c.Close(time.Second)
+
+	// Explicit disable via the dedicated field works even with the zero value.
+	cfg := base()
+	cfg.DisableRetries = true
+	c, err = New(cfg)
+	if err != nil {
+		t.Fatalf("New DisableRetries: %v", err)
+	}
+	if c.cfg.MaxRetries != 0 {
+		t.Fatalf("DisableRetries MaxRetries = %d, want 0", c.cfg.MaxRetries)
+	}
+	_ = c.Close(time.Second)
+
+	// GOLOG_MAX_RETRIES=0 is explicit, not "unset".
+	t.Setenv("GOLOG_ENDPOINT", "https://x.example")
+	t.Setenv("GOLOG_API_KEY", "k")
+	t.Setenv("GOLOG_SERVICE", "svc")
+	t.Setenv("GOLOG_MAX_RETRIES", "0")
+	envCfg, err := ConfigFromEnv()
+	if err != nil {
+		t.Fatalf("ConfigFromEnv: %v", err)
+	}
+	c, err = New(envCfg)
+	if err != nil {
+		t.Fatalf("New env zero retries: %v", err)
+	}
+	if c.cfg.MaxRetries != 0 {
+		t.Fatalf("GOLOG_MAX_RETRIES=0 gave MaxRetries %d, want 0", c.cfg.MaxRetries)
+	}
+	_ = c.Close(time.Second)
 }
 
 func TestParseLevel(t *testing.T) {

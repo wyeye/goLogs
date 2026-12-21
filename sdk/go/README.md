@@ -55,7 +55,7 @@ httpClient := &http.Client{Transport: golog.WrapTransport(cl, nil)}
 |---|---|---|---|
 | `Endpoint` | `GOLOG_ENDPOINT` | **required** | Collector base URL, `http(s)://…` |
 | `APIKey` | `GOLOG_API_KEY` | **required** | sent as `Authorization: Bearer …` |
-| `Service` | `GOLOG_SERVICE` | **required** | 1..128 chars of `[A-Za-z0-9._-]` |
+| `Service` | `GOLOG_SERVICE` | **required** | 1..128 chars of `[A-Za-z0-9._-]`; `.` and `..` are rejected |
 | `Instance` | `GOLOG_INSTANCE` | hostname | process/pod identity |
 | `Env`, `Version` | `GOLOG_ENV`, `GOLOG_VERSION` | `""` | resource labels |
 | `MinLevel` | `GOLOG_MIN_LEVEL` | `INFO` | `DEBUG`/`INFO`/`WARN`/`ERROR`/`FATAL` or numeric slog level |
@@ -65,7 +65,7 @@ httpClient := &http.Client{Transport: golog.WrapTransport(cl, nil)}
 | `QueueSize` | `GOLOG_QUEUE_SIZE` | `10000` | records; WARN+ gets an extra 10% reserve |
 | `Compress` | `GOLOG_COMPRESS` | `gzip` | `gzip` or `none` |
 | `Timeout` | `GOLOG_TIMEOUT` | `5s` | per HTTP attempt |
-| `MaxRetries` | `GOLOG_MAX_RETRIES` | `5` | per batch |
+| `MaxRetries` | `GOLOG_MAX_RETRIES` | `5` | per batch; `GOLOG_MAX_RETRIES=0` or `DisableRetries: true` disables retries |
 | `MaxRetryAge` | `GOLOG_MAX_RETRY_AGE` | `2min` | drop older batches |
 | `TraceSampleRatio` | `GOLOG_TRACE_SAMPLE_RATIO` | `1.0` | `*float64`; root-span head sampling |
 | `AlwaysReportErrorSpans` | `GOLOG_ALWAYS_REPORT_ERROR_SPANS` | `true` | `*bool` |
@@ -79,6 +79,10 @@ httpClient := &http.Client{Transport: golog.WrapTransport(cl, nil)}
 "unset" can be distinguished from `false` / `0`. Durations accept `1s`/`500ms`
 or a plain number of seconds in the environment.
 
+Because `MaxRetries` is a plain `int`, its zero value is treated as omitted and
+keeps the default `5` (backward compatible for existing callers). To disable
+retries explicitly set `Config{DisableRetries: true}` or `GOLOG_MAX_RETRIES=0`.
+
 `New` returns an error **only** for invalid configuration; deliveries never
 surface errors to the caller.
 
@@ -87,8 +91,12 @@ surface errors to the caller.
 **Queue and drop policy.** Enqueueing never blocks (mutex-protected ring, no
 allocation per record beyond the encoded payload). When the queue is full,
 `DEBUG`/`INFO` records are dropped and counted; `WARN`+ may use the extra 10%
-reserve, then they are dropped and counted too. Dropped records are reported by
-the self-monitoring logger (one summary per 60s, only when counters changed).
+reserve, then they are dropped and counted too. Queue-full, retry/budget and
+rejected (400/413/401/403/other 4xx) drops are accumulated in a concurrency-safe
+pending count and attached as `fields.dropped` to the next `WARN`+ record; the
+marker is prepended before user fields and before the 64-field/16 KiB field
+limit, and is consumed only by `WARN`+ records. Dropped records are also reported
+by the self-monitoring logger (one summary per 60s, only when counters changed).
 
 **Batching and delivery.** One sender goroutine batches by `BatchMaxRecords`,
 `BatchMaxBytes` and `FlushInterval` and POSTs to `/api/v1/ingest/logs`
@@ -170,10 +178,12 @@ port/userinfo/query, IPv6 without brackets), the explicit `net.peer.port`, statu
 and errors. `WithPeerService(name)` adds the explicit `peer.service` override.
 
 **Stats.** `cl.Stats()` returns `Enqueued`, `DroppedQueue`, `DroppedRetry`,
-`DroppedRejected`, `SentBatches`, `SentRecords`, `Retries`, `Queued`,
-`LastError`. `cl.Flush(ctx)` drains the queue; `cl.Close(timeout)` stops
-accepting records, drains best-effort, is idempotent and safe to call
-concurrently.
+`DroppedRejected`, `SentBatches`, `SentRecords`, `Retries`, `InternalErrors`,
+`Queued`, `LastError`. `InternalErrors` counts swallowed SDK internal failures
+(for example a panicking user value recovered in `Handler.Handle`, `WithAttrs`
+or the stateful `Span` methods) and is also included in the self-monitor
+summary. `cl.Flush(ctx)` drains the queue; `cl.Close(timeout)` stops accepting
+records, drains best-effort, is idempotent and safe to call concurrently.
 
 ## Conformance
 

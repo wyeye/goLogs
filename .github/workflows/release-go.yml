@@ -37,12 +37,21 @@ jobs:
           echo "mod_path=$MOD_PATH" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
-      - name: Validate middleware/gin pins a released sdk/go version
-        if: steps.meta.outputs.mod_dir == 'sdk/go/middleware/gin'
+      - name: Validate tag matches SDK version and middleware go.mod
         run: |
-          if grep -qE 'github\.com/wyeye/goLogs/sdk/go\s+v0\.0\.0' sdk/go/middleware/gin/go.mod; then
-            echo "::error::sdk/go/middleware/gin/go.mod still requires v0.0.0; pin a released sdk/go tag before releasing."
+          TAG_VERSION="${{ steps.meta.outputs.version }}"
+          NUM_VERSION="${TAG_VERSION#v}"
+          GO_VERSION=$(sed -n 's/.*Version = "\([^"]*\)".*/\1/p' sdk/go/version.go | head -n1)
+          if [ -z "$GO_VERSION" ] || [ "$NUM_VERSION" != "$GO_VERSION" ]; then
+            echo "::error::Tag version ($TAG_VERSION) does not match sdk/go/version.go ($GO_VERSION)"
             exit 1
+          fi
+          if [ "${{ steps.meta.outputs.mod_dir }}" = "sdk/go/middleware/gin" ]; then
+            GIN_SDK_VERSION=$(awk '$1 == "github.com/wyeye/goLogs/sdk/go" { print $2; exit }' sdk/go/middleware/gin/go.mod)
+            if [ "$GIN_SDK_VERSION" != "v$NUM_VERSION" ]; then
+              echo "::error::sdk/go/middleware/gin/go.mod requires sdk/go $GIN_SDK_VERSION; tag $TAG_VERSION needs v$NUM_VERSION"
+              exit 1
+            fi
           fi
 
       - name: Vet and test module

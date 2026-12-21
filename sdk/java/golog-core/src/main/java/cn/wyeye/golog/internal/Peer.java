@@ -86,6 +86,23 @@ public final class Peer {
         return port(uriOf(url));
     }
 
+    /**
+     * Path-only {@code http.target} of {@code uri}: the raw path without query
+     * string, fragment or userinfo; {@code "/"} when the URI has no path.
+     */
+    public static String target(URI uri) {
+        if (uri == null) {
+            return "/";
+        }
+        String path = uri.getRawPath();
+        return path == null || path.isEmpty() ? "/" : path;
+    }
+
+    /** Path-only {@code http.target} of {@code url}, or {@code "/"}. */
+    public static String target(String url) {
+        return target(uriOf(url));
+    }
+
     private static URI uriOf(String url) {
         if (url == null || url.isEmpty()) {
             return null;

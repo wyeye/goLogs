@@ -120,7 +120,10 @@ class Sender:
         self._paused_until = 0.0
         self._prefer_span = False
         self._last_monitor = self.hooks.clock()
+        # Independent baselines: the WARN+ fields.dropped marker and the 60s
+        # self-monitor summary must not consume each other's pending counts.
         self._last_dropped = 0
+        self._last_monitor_dropped = 0
         self._last_error = ""
 
     # ------------------------------------------------------------- lifecycle
@@ -292,20 +295,27 @@ class Sender:
                 self._finish_locked()
             return False
 
-        # 1. Retry batches whose backoff elapsed (exactly one forced attempt per
-        # pending batch when draining, so Flush/Close always terminate).
-        budget = len(self._pending) if force_retry else 0
-        while self._pending and not self._past_deadline():
-            batch = self._pending[0]
-            if force_retry:
-                if budget <= 0:
+        # 1. Retry batches whose backoff elapsed. A forced round snapshots the
+        # pending list so every batch that was pending when the round started is
+        # attempted at most once; batches re-queued or split (413) during the
+        # round wait for the next one.
+        if force_retry:
+            snapshot = list(self._pending)
+            for batch in snapshot:
+                if self._past_deadline():
                     break
-                budget -= 1
-            elif batch.next_at > now:
-                break
-            self._shift_pending()
-            self._dispatch(batch, forced=force_retry)
-            now = self.hooks.clock()
+                if not self._remove_pending(batch):
+                    continue
+                self._dispatch(batch, forced=True)
+                now = self.hooks.clock()
+        else:
+            while self._pending and not self._past_deadline():
+                batch = self._pending[0]
+                if batch.next_at > now:
+                    break
+                self._shift_pending()
+                self._dispatch(batch, forced=False)
+                now = self.hooks.clock()
         if force_retry and not closing:
             # Consume the one-shot force flag for the waiters we served.
             with self._cv:
@@ -589,6 +599,16 @@ class Sender:
         self._pending_bytes -= batch.size
         return batch
 
+    def _remove_pending(self, batch: Batch) -> bool:
+        """Remove *batch* by identity from the retry list, if still pending."""
+        try:
+            index = self._pending.index(batch)
+        except ValueError:
+            return False
+        removed = self._pending.pop(index)
+        self._pending_bytes -= removed.size
+        return True
+
     def _past_deadline(self) -> bool:
         deadline = self._close_deadline
         return deadline is not None and self.hooks.clock() >= deadline
@@ -626,11 +646,14 @@ class Sender:
         )
         last_error = snapshot.get("last_error", "")
         with self._lock:
-            # _last_dropped is also updated by take_dropped_marker() from WARN
-            # logging threads; protect the read-modify-write pair.
-            if dropped <= self._last_dropped and last_error == self._last_error:
+            # The monitor keeps its own baseline so a WARN+ record consuming
+            # fields.dropped cannot silence the periodic summary.
+            if (
+                dropped <= self._last_monitor_dropped
+                and last_error == self._last_error
+            ):
                 return
-            self._last_dropped = dropped
+            self._last_monitor_dropped = dropped
             self._last_error = last_error
         stream = self.hooks.stderr if self.hooks.stderr is not None else sys.stderr
         try:
