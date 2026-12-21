@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -56,6 +57,10 @@ func (e *errListManifest) ListExpired(context.Context, logdom.SegmentKind, int64
 	return nil, e.err
 }
 
+func (e *errListManifest) ListExpiredAfter(context.Context, logdom.SegmentKind, int64, string, int64, int64, string, int) ([]logdom.ChunkManifest, error) {
+	return nil, e.err
+}
+
 // errCompactedManifest fails ListCompactedBefore.
 type errCompactedManifest struct {
 	*memory.Manifest
@@ -63,6 +68,10 @@ type errCompactedManifest struct {
 }
 
 func (e *errCompactedManifest) ListCompactedBefore(context.Context, int64, int) ([]logdom.ChunkManifest, error) {
+	return nil, e.err
+}
+
+func (e *errCompactedManifest) ListCompactedBeforeAfter(context.Context, int64, int64, string, int) ([]logdom.ChunkManifest, error) {
 	return nil, e.err
 }
 
@@ -423,6 +432,17 @@ type raceManifest struct {
 
 func (r *raceManifest) ListExpired(ctx context.Context, kind logdom.SegmentKind, before int64, limit int) ([]logdom.ChunkManifest, error) {
 	rows, err := r.Manifest.ListExpired(ctx, kind, before, limit)
+	r.fireOnList()
+	return rows, err
+}
+
+func (r *raceManifest) ListExpiredAfter(ctx context.Context, kind logdom.SegmentKind, before int64, afterService string, afterBucketUS, afterCreatedUS int64, afterSegmentID string, limit int) ([]logdom.ChunkManifest, error) {
+	rows, err := r.Manifest.ListExpiredAfter(ctx, kind, before, afterService, afterBucketUS, afterCreatedUS, afterSegmentID, limit)
+	r.fireOnList()
+	return rows, err
+}
+
+func (r *raceManifest) fireOnList() {
 	r.mu.Lock()
 	hook := r.onList
 	r.onList = nil
@@ -430,7 +450,6 @@ func (r *raceManifest) ListExpired(ctx context.Context, kind logdom.SegmentKind,
 	if hook != nil {
 		hook()
 	}
-	return rows, err
 }
 
 // N-05: a page that is entirely inside the grace period must not abort the cold
@@ -581,4 +600,152 @@ func TestJanitorClaimPrecedesDelete(t *testing.T) {
 	require.Equal(t, logdom.ChunkExpired, got.State)
 	_, err = base.Head(ctx, srcKey)
 	require.ErrorIs(t, err, objstore.ErrNotFound)
+}
+
+// TestJanitorKeysetPaginationDoesNotSkipAfterExpire pins the OFFSET fix: when a
+// whole page expires (shrinking the result set), the next page must still be
+// processed.
+func TestJanitorKeysetPaginationDoesNotSkipAfterExpire(t *testing.T) {
+	now := time.Date(2025, 6, 1, 12, 0, 0, 0, time.UTC)
+	nowUS := now.UnixMicro()
+	store := objstore.NewMemory()
+	m := memory.NewManifest(func() int64 { return nowUS })
+	res := newFakePolicyResolver()
+	res.set(domain.RetentionPolicy{HotDays: 15, ColdDays: 180, HotMinLevel: kernel.LevelWarn})
+	j, err := NewJanitor(JanitorConfig{Clock: kernel.NewFakeClock(now), GracePeriod: time.Hour, BatchSize: 2}, m, store, res)
+	require.NoError(t, err)
+	ctx := context.Background()
+	bucket := nowUS - 200*dayUS
+	for i := 0; i < 5; i++ {
+		id := fmt.Sprintf("seg-%d", i)
+		key := "logs/a/" + id + ".glseg"
+		putObject(t, store, key)
+		require.NoError(t, m.Insert(ctx, logdom.ChunkManifest{
+			SegmentID: id, Kind: logdom.SegmentLog, Service: "a", BucketStartUS: bucket,
+			MinTsUS: bucket, MaxTsUS: bucket + 1000, S3Key: key, RowCount: 1,
+			CreatedUS: nowUS - 2*int64(time.Hour.Microseconds()) + int64(i),
+		}))
+	}
+	stats, err := j.RunOnce(ctx, now)
+	require.NoError(t, err)
+	require.Equal(t, 5, stats.Expired, "every page must be visited after previous pages shrank the result set")
+	require.Equal(t, 5, stats.Deleted)
+	require.Zero(t, stats.Errors)
+}
+
+// claimFailManifest fails ClaimExpired for a fixed set of segment ids.
+type claimFailManifest struct {
+	*memory.Manifest
+	fail map[string]bool
+}
+
+func (m *claimFailManifest) ClaimExpired(ctx context.Context, listed logdom.ChunkManifest, graceCutoffUS, claimedUS int64) (logdom.ExpireClaim, bool, error) {
+	if m.fail[listed.SegmentID] {
+		return logdom.ExpireClaim{}, false, errors.New("claim failed")
+	}
+	return m.Manifest.ClaimExpired(ctx, listed, graceCutoffUS, claimedUS)
+}
+
+// TestJanitorWholePageOfClaimFailuresDoesNotStarveLaterRows: done==0 from a page
+// where every claim keeps failing must not stop the sweep.
+func TestJanitorWholePageOfClaimFailuresDoesNotStarveLaterRows(t *testing.T) {
+	now := time.Date(2025, 6, 1, 12, 0, 0, 0, time.UTC)
+	nowUS := now.UnixMicro()
+	store := objstore.NewMemory()
+	base := memory.NewManifest(func() int64 { return nowUS })
+	m := &claimFailManifest{Manifest: base, fail: map[string]bool{"seg-0": true, "seg-1": true}}
+	res := newFakePolicyResolver()
+	res.set(domain.RetentionPolicy{HotDays: 15, ColdDays: 180, HotMinLevel: kernel.LevelWarn})
+	j, err := NewJanitor(JanitorConfig{Clock: kernel.NewFakeClock(now), GracePeriod: time.Hour, BatchSize: 2}, m, store, res)
+	require.NoError(t, err)
+	ctx := context.Background()
+	bucket := nowUS - 200*dayUS
+	for i := 0; i < 5; i++ {
+		id := fmt.Sprintf("seg-%d", i)
+		key := "logs/b/" + id + ".glseg"
+		putObject(t, store, key)
+		require.NoError(t, base.Insert(ctx, logdom.ChunkManifest{
+			SegmentID: id, Kind: logdom.SegmentLog, Service: "b", BucketStartUS: bucket,
+			MinTsUS: bucket, MaxTsUS: bucket + 1000, S3Key: key, RowCount: 1,
+			CreatedUS: nowUS - 2*int64(time.Hour.Microseconds()) + int64(i),
+		}))
+	}
+	stats, err := j.RunOnce(ctx, now)
+	require.NoError(t, err)
+	require.Equal(t, 2, stats.Errors)
+	require.Equal(t, 3, stats.Expired, "later rows must still expire after the failing page")
+	for i := 0; i < 5; i++ {
+		got, gerr := base.Get(ctx, fmt.Sprintf("seg-%d", i))
+		require.NoError(t, gerr)
+		if i < 2 {
+			require.Equal(t, logdom.ChunkCommitted, got.State)
+		} else {
+			require.Equal(t, logdom.ChunkExpired, got.State)
+		}
+	}
+}
+
+// failKeysStore fails Delete for a fixed set of keys.
+type failKeysStore struct {
+	*objstore.Memory
+	mu   sync.Mutex
+	fail map[string]bool
+}
+
+func (s *failKeysStore) Delete(ctx context.Context, key string) error {
+	s.mu.Lock()
+	bad := s.fail[key]
+	s.mu.Unlock()
+	if bad {
+		return errors.New("delete failed")
+	}
+	return s.Memory.Delete(ctx, key)
+}
+
+// TestJanitorWholePageOfDeleteFailuresDoesNotStarveLaterRows covers the delete
+// half of the same failure-isolation rule on the compacted pass with keyset
+// pagination (all compacted rows share the same updated_us, exercising the
+// segment_id tie-break).
+func TestJanitorWholePageOfDeleteFailuresDoesNotStarveLaterRows(t *testing.T) {
+	now := time.Date(2025, 6, 1, 12, 0, 0, 0, time.UTC)
+	nowUS := now.UnixMicro()
+	var manifestNow int64 = nowUS
+	baseStore := objstore.NewMemory()
+	store := &failKeysStore{Memory: baseStore, fail: map[string]bool{"logs/c/seg-0.glseg": true, "logs/c/seg-1.glseg": true}}
+	m := memory.NewManifest(func() int64 { return manifestNow })
+	res := newFakePolicyResolver()
+	res.set(domain.RetentionPolicy{HotDays: 15, ColdDays: 180, HotMinLevel: kernel.LevelWarn})
+	j, err := NewJanitor(JanitorConfig{Clock: kernel.NewFakeClock(now), GracePeriod: time.Hour, BatchSize: 2}, m, store, res)
+	require.NoError(t, err)
+	ctx := context.Background()
+	freshBucket := nowUS - dayUS
+	oldUpdated := nowUS - 2*int64(time.Hour.Microseconds())
+	for i := 0; i < 5; i++ {
+		id := fmt.Sprintf("seg-%d", i)
+		srcKey := "logs/c/" + id + ".glseg"
+		putObject(t, baseStore, srcKey)
+		require.NoError(t, m.Insert(ctx, logdom.ChunkManifest{
+			SegmentID: id, Kind: logdom.SegmentLog, Service: "c", BucketStartUS: freshBucket,
+			MinTsUS: freshBucket, MaxTsUS: freshBucket + 1000, S3Key: srcKey, RowCount: 1,
+			CreatedUS: oldUpdated,
+		}))
+		manifestNow = oldUpdated
+		mergedKey := "logs/c/merged-" + id + ".glseg"
+		putObject(t, baseStore, mergedKey)
+		require.NoError(t, m.CommitCompaction(ctx, logdom.ChunkManifest{
+			SegmentID: "merged-" + id, Kind: logdom.SegmentLog, Service: "c", BucketStartUS: freshBucket + dayUS,
+			MinTsUS: freshBucket + dayUS, MaxTsUS: freshBucket + dayUS + 1000, S3Key: mergedKey, RowCount: 1,
+			CreatedUS: oldUpdated,
+		}, []string{id}))
+	}
+	manifestNow = nowUS
+	stats, err := j.RunOnce(ctx, now)
+	require.NoError(t, err)
+	require.Equal(t, 2, stats.Errors)
+	require.Equal(t, 3, stats.Expired, "the compacted pass must advance past the failing page")
+	for i := 2; i < 5; i++ {
+		got, gerr := m.Get(ctx, fmt.Sprintf("seg-%d", i))
+		require.NoError(t, gerr)
+		require.Equal(t, logdom.ChunkExpired, got.State, i)
+	}
 }

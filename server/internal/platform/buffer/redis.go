@@ -159,13 +159,21 @@ func (b *redisBuffer) ensure(ctx context.Context, partition int) error {
 // remembers success for the configured groups of that stream; cache=false always
 // issues the command (used for one-off consumer groups).
 func (b *redisBuffer) ensureGroups(ctx context.Context, partition int, stream string, groups []string, cache bool) error {
+	return b.ensureGroupsMode(ctx, partition, stream, groups, cache, false)
+}
+
+// ensureGroupsMode is ensureGroups with an optional force flag. force skips the
+// ready cache check even when cache is true, so a recovery path always issues
+// the XGROUP CREATE commands (another goroutine may have repopulated the cache
+// with a different group set between invalidation and this call).
+func (b *redisBuffer) ensureGroupsMode(ctx context.Context, partition int, stream string, groups []string, cache, force bool) error {
 	if err := b.checkPartition(partition); err != nil {
 		return err
 	}
 	st := &b.parts[partition]
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	if cache && st.ready[stream] {
+	if cache && !force && st.ready[stream] {
 		return nil
 	}
 	key := b.keyFor(stream, partition)
@@ -178,6 +186,38 @@ func (b *redisBuffer) ensureGroups(ctx context.Context, partition int, stream st
 		st.ready[stream] = true
 	}
 	return nil
+}
+
+// invalidateReady clears the cached creation state of one stream so the next
+// ensure/NewConsumer recreates its stream and consumer groups. It is used when
+// Redis reports NOGROUP / missing key (failover or FLUSHDB): keeping the cache
+// would otherwise make every subsequent read fail forever.
+func (b *redisBuffer) invalidateReady(partition int, stream string) {
+	if partition < 0 || partition >= len(b.parts) {
+		return
+	}
+	st := &b.parts[partition]
+	st.mu.Lock()
+	delete(st.ready, stream)
+	st.mu.Unlock()
+}
+
+// rebuildStreamGroup drops the ready cache of stream and recreates the stream
+// and its configured groups plus group (which may be a one-off consumer group).
+func (b *redisBuffer) rebuildStreamGroup(ctx context.Context, partition int, stream, group string) error {
+	b.invalidateReady(partition, stream)
+	groups := b.groupsForStream(stream, b.cfg.Groups)
+	found := false
+	for _, g := range groups {
+		if g == group {
+			found = true
+			break
+		}
+	}
+	if !found {
+		groups = append(append([]string(nil), groups...), group)
+	}
+	return b.ensureGroupsMode(ctx, partition, stream, groups, true, true)
 }
 
 // Append implements Buffer. With hot split enabled and a non-empty hot subset
@@ -728,6 +768,11 @@ type redisConsumer struct {
 // Read implements Consumer. Recovery phase: claim the group's pending entries
 // (XAUTOCLAIM, paged by a cursor, each entry returned once); afterwards only new
 // entries (XREADGROUP >) so unacknowledged entries are not redelivered.
+//
+// A Redis failover or FLUSHDB can drop the stream and its groups while this
+// process still has them cached as ready. Every read error carrying NOGROUP or
+// "no such key" clears that cache and recreates the stream/group, then retries
+// the read once, so the consumer self-heals instead of spinning on errors.
 func (c *redisConsumer) Read(ctx context.Context, max int, block time.Duration) ([]Entry, error) {
 	if c.closed.Load() {
 		return nil, ErrClosed
@@ -735,67 +780,94 @@ func (c *redisConsumer) Read(ctx context.Context, max int, block time.Duration) 
 	if max <= 0 {
 		max = 1
 	}
-
-	c.mu.Lock()
-	recovering := !c.recovered
-	start := c.claimStart
-	c.mu.Unlock()
-	if recovering {
-		if start == "" {
-			start = "0-0"
+	for attempt := 0; ; attempt++ {
+		c.mu.Lock()
+		recovering := !c.recovered
+		start := c.claimStart
+		c.mu.Unlock()
+		if recovering {
+			if start == "" {
+				start = "0-0"
+			}
+			claimed, next, err := c.b.c.XAutoClaim(ctx, &redis.XAutoClaimArgs{
+				Stream:   c.key,
+				Group:    c.group,
+				Consumer: c.name,
+				MinIdle:  c.b.cfg.ClaimMinIdle,
+				Start:    start,
+				Count:    int64(max),
+			}).Result()
+			if err != nil && (isNoGroup(err) || isNoSuchKey(err)) {
+				if attempt > 0 {
+					return nil, fmt.Errorf("buffer: xautoclaim %s %s: %w", c.key, c.group, err)
+				}
+				if rerr := c.b.rebuildStreamGroup(ctx, c.partition, c.stream, c.group); rerr != nil {
+					return nil, fmt.Errorf("buffer: recover group %s on %s: %w", c.group, c.key, rerr)
+				}
+				c.mu.Lock()
+				c.recovered = false
+				c.claimStart = ""
+				c.mu.Unlock()
+				continue
+			}
+			if err != nil {
+				return nil, fmt.Errorf("buffer: xautoclaim %s %s: %w", c.key, c.group, err)
+			}
+			c.mu.Lock()
+			if next == "" || next == "0-0" {
+				c.recovered = true // scan finished (or nothing to scan)
+			} else {
+				c.claimStart = next
+			}
+			c.mu.Unlock()
+			if out := c.b.decodeMessages(claimed, c.partition); len(out) > 0 {
+				return out, nil
+			}
+			// An empty page with a continuing cursor (e.g. only tombstones) loops via
+			// the next Read; an exhausted cursor falls through to new entries.
+			c.mu.Lock()
+			stillRecovering := !c.recovered
+			c.mu.Unlock()
+			if stillRecovering {
+				return []Entry{}, nil
+			}
 		}
-		claimed, next, err := c.b.c.XAutoClaim(ctx, &redis.XAutoClaimArgs{
-			Stream:   c.key,
+
+		blockArg := noBlock
+		if block > 0 {
+			blockArg = block
+		}
+		streams, err := c.b.c.XReadGroup(ctx, &redis.XReadGroupArgs{
 			Group:    c.group,
 			Consumer: c.name,
-			MinIdle:  c.b.cfg.ClaimMinIdle,
-			Start:    start,
+			Streams:  []string{c.key, ">"},
 			Count:    int64(max),
+			Block:    blockArg,
 		}).Result()
-		if err != nil && !isNoGroup(err) && !isNoSuchKey(err) {
-			return nil, fmt.Errorf("buffer: xautoclaim %s %s: %w", c.key, c.group, err)
-		}
-		c.mu.Lock()
-		if err != nil || next == "" || next == "0-0" {
-			c.recovered = true // scan finished (or nothing to scan)
-		} else {
-			c.claimStart = next
-		}
-		c.mu.Unlock()
-		if out := c.b.decodeMessages(claimed, c.partition); len(out) > 0 {
-			return out, nil
-		}
-		// An empty page with a continuing cursor (e.g. only tombstones) loops via
-		// the next Read; an exhausted cursor falls through to new entries.
-		c.mu.Lock()
-		stillRecovering := !c.recovered
-		c.mu.Unlock()
-		if stillRecovering {
+		if errors.Is(err, redis.Nil) {
 			return []Entry{}, nil
 		}
-	}
-
-	blockArg := noBlock
-	if block > 0 {
-		blockArg = block
-	}
-	streams, err := c.b.c.XReadGroup(ctx, &redis.XReadGroupArgs{
-		Group:    c.group,
-		Consumer: c.name,
-		Streams:  []string{c.key, ">"},
-		Count:    int64(max),
-		Block:    blockArg,
-	}).Result()
-	if errors.Is(err, redis.Nil) {
-		return []Entry{}, nil
-	}
-	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, ctxErr
+		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, ctxErr
+			}
+			if isNoGroup(err) || isNoSuchKey(err) {
+				if attempt > 0 {
+					return nil, fmt.Errorf("buffer: xreadgroup %s %s: %w", c.key, c.group, err)
+				}
+				if rerr := c.b.rebuildStreamGroup(ctx, c.partition, c.stream, c.group); rerr != nil {
+					return nil, fmt.Errorf("buffer: recover group %s on %s: %w", c.group, c.key, rerr)
+				}
+				c.mu.Lock()
+				c.recovered = false
+				c.claimStart = ""
+				c.mu.Unlock()
+				continue
+			}
+			return nil, fmt.Errorf("buffer: xreadgroup %s %s: %w", c.key, c.group, err)
 		}
-		return nil, fmt.Errorf("buffer: xreadgroup %s %s: %w", c.key, c.group, err)
+		return c.b.decodeStreams(streams, c.partition), nil
 	}
-	return c.b.decodeStreams(streams, c.partition), nil
 }
 
 // Ack implements Consumer.
@@ -807,6 +879,15 @@ func (c *redisConsumer) Ack(ctx context.Context, ids ...string) error {
 		return nil
 	}
 	if _, err := c.b.c.XAck(ctx, c.key, c.group, ids...).Result(); err != nil {
+		if isNoGroup(err) || isNoSuchKey(err) {
+			// The stream or group vanished (failover/FLUSHDB): clear the ready
+			// cache and recreate it right away so the next read resumes instead of
+			// failing with NOGROUP as well.
+			if rerr := c.b.rebuildStreamGroup(ctx, c.partition, c.stream, c.group); rerr != nil {
+				c.b.log.Warn("buffer: recover group after xack failure",
+					"key", c.key, "group", c.group, "error", rerr)
+			}
+		}
 		return fmt.Errorf("buffer: xack %s %s: %w", c.key, c.group, err)
 	}
 	return nil
@@ -912,6 +993,12 @@ func toBytes(v any) []byte {
 	return []byte(fmt.Sprint(v))
 }
 
-func isBusyGroup(err error) bool { return err != nil && strings.Contains(err.Error(), "BUSYGROUP") }
-func isNoGroup(err error) bool   { return err != nil && strings.Contains(err.Error(), "NOGROUP") }
-func isNoSuchKey(err error) bool { return err != nil && strings.Contains(err.Error(), "no such key") }
+func isBusyGroup(err error) bool {
+	return err != nil && strings.Contains(strings.ToUpper(err.Error()), "BUSYGROUP")
+}
+func isNoGroup(err error) bool {
+	return err != nil && strings.Contains(strings.ToUpper(err.Error()), "NOGROUP")
+}
+func isNoSuchKey(err error) bool {
+	return err != nil && strings.Contains(strings.ToLower(err.Error()), "no such key")
+}

@@ -36,6 +36,11 @@ type Chunker struct {
 	// sealing counts builders that are being sealed/committed right now.
 	sealing atomic.Int64
 
+	// flushMu serializes flushes and the shutdown hand-off to closeConsumers:
+	// once Run set closed, no new FlushAll may touch the spool directory.
+	flushMu sync.Mutex
+	closed  bool // guarded by flushMu
+
 	// mu guards builders, pending and consumers.
 	mu        sync.Mutex
 	builders  map[builderKey]*segmentBuilder
@@ -120,6 +125,9 @@ func (c *Chunker) Run(ctx context.Context) error {
 		return errors.New("chunker: Run is already running")
 	}
 	defer c.running.Store(false)
+	c.flushMu.Lock()
+	c.closed = false
+	c.flushMu.Unlock()
 
 	// Segment files of this process live in a private spool directory with an
 	// advisory lock, so a second chunker on the same host (shared /tmp) can tell
@@ -169,19 +177,28 @@ func (c *Chunker) Run(ctx context.Context) error {
 	// Best-effort flush: the run context is already cancelled, so use a fresh
 	// one (docs/architecture.md §3: nothing may be lost on a graceful shutdown).
 	// The partition consumers stay open until the flush acknowledged the
-	// entries; only then are they closed.
+	// entries; only then are they closed. Holding flushMu across the final
+	// flush, the retries and closeConsumers guarantees that every flush
+	// goroutine converged before Run returns and the deferred closeSpoolDir
+	// removes the spool directory (no goroutine may still spool a file).
 	fctx, fcancel := context.WithTimeout(context.WithoutCancel(ctx), flushTimeout)
-	flushErr := c.FlushAll(fctx)
-	// Retry the acknowledgements that failed outside a builder commit through the
-	// consumers that are still open (the buffered entries stay pending otherwise),
-	// and give a recovered dead-letter sink one last chance at the quarantines
-	// that are still queued (best effort: what fails stays pending).
-	for p := 0; p < partitions; p++ {
-		c.retryDeferredAcks(fctx, p)
-		c.retryQuarantines(fctx, p)
-	}
-	fcancel()
-	c.closeConsumers()
+	var flushErr error
+	func() {
+		c.flushMu.Lock()
+		defer c.flushMu.Unlock()
+		flushErr = c.flushWhereLocked(fctx, nil)
+		// Retry the acknowledgements that failed outside a builder commit through
+		// the consumers that are still open (the buffered entries stay pending
+		// otherwise), and give a recovered dead-letter sink one last chance at the
+		// quarantines that are still queued (best effort: what fails stays pending).
+		for p := 0; p < partitions; p++ {
+			c.retryDeferredAcks(fctx, p)
+			c.retryQuarantines(fctx, p)
+		}
+		fcancel()
+		c.closed = true
+		c.closeConsumers()
+	}()
 	if flushErr != nil {
 		c.log.Error("chunker shutdown flush incomplete", "error", flushErr)
 	}
@@ -1399,8 +1416,19 @@ func (c *Chunker) flushPartition(ctx context.Context, partition int) error {
 }
 
 // flushWhere flushes the open and pending builders accepted by keep (all when
-// keep is nil).
+// keep is nil). It is serialized with Run's shutdown hand-off and is a no-op
+// once Run completed (nothing can still be open or spooled then).
 func (c *Chunker) flushWhere(ctx context.Context, keep func(*segmentBuilder) bool) error {
+	c.flushMu.Lock()
+	defer c.flushMu.Unlock()
+	if c.closed {
+		return nil
+	}
+	return c.flushWhereLocked(ctx, keep)
+}
+
+// flushWhereLocked implements flushWhere for callers already holding flushMu.
+func (c *Chunker) flushWhereLocked(ctx context.Context, keep func(*segmentBuilder) bool) error {
 	if ctx == nil {
 		return errors.New("chunker: nil context")
 	}
@@ -1459,14 +1487,29 @@ func (c *Chunker) flushWhere(ctx context.Context, keep func(*segmentBuilder) boo
 	}
 	wg.Wait()
 
-	// Wait for seals that workers started before FlushAll was called, so that
-	// "FlushAll returned" really means "nothing is being uploaded any more".
+	// Wait for every seal that was already in flight (also those started by
+	// workers or another path) so "FlushAll returned" really means no flush
+	// goroutine is still writing a spool file. Even after ctx is cancelled we
+	// keep waiting: the commits observe ctx and converge promptly, while
+	// returning early would let Run remove the spool directory under them.
+	var cancelled error
 	for c.sealing.Load() > 0 {
+		if err := ctx.Err(); err != nil && cancelled == nil {
+			cancelled = err
+			continue
+		}
+		if cancelled != nil {
+			time.Sleep(time.Millisecond)
+			continue
+		}
 		select {
 		case <-ctx.Done():
-			return errors.Join(append(errs, ctx.Err())...)
+			cancelled = ctx.Err()
 		case <-time.After(time.Millisecond):
 		}
+	}
+	if cancelled != nil {
+		errs = append(errs, cancelled)
 	}
 	return errors.Join(errs...)
 }

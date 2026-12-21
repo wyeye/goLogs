@@ -28,6 +28,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	logdomain "github.com/wyeye/goLogs/server/internal/logging/domain"
 	"github.com/wyeye/goLogs/server/internal/platform/sqldb"
 	"github.com/wyeye/goLogs/server/pkg/kernel"
@@ -162,6 +164,7 @@ type Service struct {
 	mu       sync.Mutex
 	cached   *Report
 	cachedAt time.Time
+	flight   singleflight.Group
 }
 
 // New validates cfg and returns a Service.
@@ -195,25 +198,65 @@ func New(cfg Config) (*Service, error) {
 
 // Report returns the usage report. A report younger than the cache TTL is
 // reused; refresh forces a recomputation unless the cached one is younger than
-// MinRefresh. Concurrent callers share one computation.
+// MinRefresh. Concurrent refreshes are coalesced with singleflight, and the
+// cache mutex is released while a recomputation runs so cache hits and other
+// report reads are never blocked by a slow (up to 30s) computation.
 func (s *Service) Report(ctx context.Context, refresh bool) (Report, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	now := s.cfg.Clock.Now()
+	s.mu.Lock()
 	if s.cached != nil {
 		age := now.Sub(s.cachedAt)
 		if age < s.cfg.MinRefresh || (!refresh && age < s.cfg.CacheTTL) {
-			return *s.cached, nil
+			rep := *s.cached
+			s.mu.Unlock()
+			return rep, nil
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, s.cfg.Timeout)
-	defer cancel()
-	rep, err := s.compute(ctx, now)
-	if err != nil {
+	s.mu.Unlock()
+
+	if err := ctx.Err(); err != nil {
 		return Report{}, err
 	}
-	s.cached, s.cachedAt = &rep, now
-	return rep, nil
+
+	ch := s.flight.DoChan("report", func() (any, error) {
+		// Re-check the cache inside the flight: a previous refresh may have
+		// completed between the fast-path check and joining the flight.
+		freshNow := s.cfg.Clock.Now()
+		s.mu.Lock()
+		if s.cached != nil {
+			age := freshNow.Sub(s.cachedAt)
+			if age < s.cfg.MinRefresh || (!refresh && age < s.cfg.CacheTTL) {
+				rep := *s.cached
+				s.mu.Unlock()
+				return rep, nil
+			}
+		}
+		s.mu.Unlock()
+
+		// The shared computation is detached from the first caller's cancellation
+		// so one cancelled request cannot fail the other waiters; it keeps its own
+		// bounded timeout. Waiters still observe their own ctx below.
+		fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.cfg.Timeout)
+		defer cancel()
+		rep, err := s.compute(fctx, freshNow)
+		if err != nil {
+			return Report{}, err
+		}
+		s.mu.Lock()
+		s.cached, s.cachedAt = &rep, freshNow
+		s.mu.Unlock()
+		return rep, nil
+	})
+
+	select {
+	case res := <-ch:
+		if res.Err != nil {
+			return Report{}, res.Err
+		}
+		return res.Val.(Report), nil
+	case <-ctx.Done():
+		return Report{}, ctx.Err()
+	}
 }
 
 // compute builds a fresh report. A failing section degrades to

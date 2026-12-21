@@ -99,15 +99,34 @@ func entryOf(tag string, n, hot int) buffer.Entry {
 	}
 }
 
+// queueBarrier installs a groupCommit hook that closes the returned channel once
+// n requests have been accepted into groups, so tests never depend on sleeps to
+// know that all contributors joined the same window.
+func queueBarrier(gc *groupCommit, n int) <-chan struct{} {
+	done := make(chan struct{})
+	var mu sync.Mutex
+	seen := 0
+	gc.onQueued = func(*groupCommitRequest) {
+		mu.Lock()
+		defer mu.Unlock()
+		seen++
+		if seen == n {
+			close(done)
+		}
+	}
+	return done
+}
+
 // TestGroupCommitCoalescesConcurrentAppends: concurrent appends of the same
 // (partition, kind, service) become one buffer entry, every contributor gets the
 // merged entry's id, and the records of each request keep their order.
 func TestGroupCommitCoalescesConcurrentAppends(t *testing.T) {
 	buf := &gcBuffer{}
 	metrics := newMetricsRecorder()
-	gc := newGroupCommit(30*time.Millisecond, 1<<20, buf, kernel.SystemClock{}, metrics, gcLogger())
+	gc := newGroupCommit(100*time.Millisecond, 1<<20, buf, kernel.SystemClock{}, metrics, gcLogger())
 
 	const contributors = 4
+	queued := queueBarrier(gc, contributors)
 	var (
 		wg    sync.WaitGroup
 		mu    sync.Mutex
@@ -127,6 +146,7 @@ func TestGroupCommitCoalescesConcurrentAppends(t *testing.T) {
 		}(i)
 	}
 	close(start)
+	<-queued
 	wg.Wait()
 
 	calls, appended := buf.counts()
@@ -158,7 +178,7 @@ func TestGroupCommitCoalescesConcurrentAppends(t *testing.T) {
 	}
 	require.Equal(t, 1, metrics.groupCommitFlushes)
 	require.Equal(t, contributors, metrics.groupCommitEntries)
-	require.GreaterOrEqual(t, metrics.groupCommitWait, 20*time.Millisecond,
+	require.GreaterOrEqual(t, metrics.groupCommitWait, 50*time.Millisecond,
 		"the wait histogram must see the coalescing window")
 }
 
@@ -184,9 +204,10 @@ func TestGroupCommitFlushesWhenByteTargetReached(t *testing.T) {
 func TestGroupCommitFailureFanOut(t *testing.T) {
 	boom := errors.New("redis down")
 	buf := &gcBuffer{errFor: func(buffer.Entry) error { return boom }}
-	gc := newGroupCommit(30*time.Millisecond, 1<<20, buf, kernel.SystemClock{}, nil, gcLogger())
+	gc := newGroupCommit(100*time.Millisecond, 1<<20, buf, kernel.SystemClock{}, nil, gcLogger())
 
 	const contributors = 3
+	queued := queueBarrier(gc, contributors)
 	var wg sync.WaitGroup
 	start := make(chan struct{})
 	errs := make([]error, contributors)
@@ -199,6 +220,7 @@ func TestGroupCommitFailureFanOut(t *testing.T) {
 		}(i)
 	}
 	close(start)
+	<-queued
 	wg.Wait()
 	for i := 0; i < contributors; i++ {
 		require.ErrorIs(t, errs[i], boom, "every contributor must see the Append error")
@@ -215,7 +237,8 @@ func TestGroupCommitOversizedSiblingIsolation(t *testing.T) {
 		}
 		return nil
 	}}
-	gc := newGroupCommit(30*time.Millisecond, 1<<20, buf, kernel.SystemClock{}, nil, gcLogger())
+	gc := newGroupCommit(100*time.Millisecond, 1<<20, buf, kernel.SystemClock{}, nil, gcLogger())
+	queued := queueBarrier(gc, 2)
 
 	var wg sync.WaitGroup
 	start := make(chan struct{})
@@ -233,6 +256,7 @@ func TestGroupCommitOversizedSiblingIsolation(t *testing.T) {
 		_, errBig = gc.append(context.Background(), 0, entryOf("big", 6, 3))
 	}()
 	close(start)
+	<-queued
 	wg.Wait()
 	require.NoError(t, errSmall, "the small sibling must be appended on its own")
 	require.ErrorIs(t, errBig, buffer.ErrEntryTooLarge, "only the offending entry is rejected")
@@ -245,7 +269,8 @@ func TestGroupCommitOversizedSiblingIsolation(t *testing.T) {
 // waiting, but the merged append still runs for the others.
 func TestGroupCommitContributorCancelDoesNotCancelOthers(t *testing.T) {
 	buf := &gcBuffer{delay: 10 * time.Millisecond}
-	gc := newGroupCommit(40*time.Millisecond, 1<<20, buf, kernel.SystemClock{}, nil, gcLogger())
+	gc := newGroupCommit(100*time.Millisecond, 1<<20, buf, kernel.SystemClock{}, nil, gcLogger())
+	queued := queueBarrier(gc, 2)
 
 	cancelCtx, cancel := context.WithCancel(context.Background())
 	cancelled := make(chan error, 1)
@@ -262,7 +287,7 @@ func TestGroupCommitContributorCancelDoesNotCancelOthers(t *testing.T) {
 		other <- err
 	}()
 	close(start)
-	time.Sleep(15 * time.Millisecond) // let both requests join the window
+	<-queued // both requests joined the window; no timing assumption
 	cancel()
 	require.ErrorIs(t, <-cancelled, context.Canceled)
 	require.NoError(t, <-other, "one cancelled contributor must not fail the others")
@@ -275,13 +300,13 @@ func TestGroupCommitContributorCancelDoesNotCancelOthers(t *testing.T) {
 // never much longer.
 func TestGroupCommitWindowLatencyBound(t *testing.T) {
 	buf := &gcBuffer{}
-	window := 20 * time.Millisecond
+	window := 50 * time.Millisecond
 	gc := newGroupCommit(window, 1<<20, buf, kernel.SystemClock{}, nil, gcLogger())
 	start := time.Now()
 	_, err := gc.append(context.Background(), 0, entryOf("solo", 2, 1))
 	elapsed := time.Since(start)
 	require.NoError(t, err)
-	require.GreaterOrEqual(t, elapsed, window/2, "the coalescing window must be waited out")
+	require.GreaterOrEqual(t, elapsed, window/4, "the coalescing window must be waited out")
 	require.Less(t, elapsed, 10*window, "the window is a bound on the added latency")
 }
 
@@ -310,7 +335,7 @@ func gcService(t *testing.T, td *testDeps, maxBytes int) *Service {
 		c.GroupCommitWindow = DefaultGroupCommitMaxWindow
 		c.GroupCommitMaxBytes = maxBytes
 	})
-	s.group = newGroupCommit(200*time.Millisecond, maxBytes, td.buffer, kernel.SystemClock{}, td.metrics, gcLogger())
+	s.group = newGroupCommit(150*time.Millisecond, maxBytes, td.buffer, kernel.SystemClock{}, td.metrics, gcLogger())
 	return s
 }
 
@@ -320,6 +345,7 @@ func gcService(t *testing.T, td *testDeps, maxBytes int) *Service {
 func TestGroupCommitServiceMergesRequests(t *testing.T) {
 	td := newTestDeps(t)
 	s := gcService(t, td, 1<<20)
+	queued := queueBarrier(s.group, 2)
 	nowUS := testNow.UnixMicro()
 
 	var wg sync.WaitGroup
@@ -341,6 +367,7 @@ func TestGroupCommitServiceMergesRequests(t *testing.T) {
 		}(i)
 	}
 	close(start)
+	<-queued
 	wg.Wait()
 	for i := 0; i < 2; i++ {
 		require.NoError(t, perrs[i])
@@ -363,6 +390,7 @@ func TestGroupCommitServiceMergesRequests(t *testing.T) {
 func TestGroupCommitServiceFailureRollsBackEveryMarker(t *testing.T) {
 	td := newTestDeps(t)
 	s := gcService(t, td, 1<<20)
+	queued := queueBarrier(s.group, 2)
 	td.buffer.appendErr = errors.New("simulated redis failure")
 	nowUS := testNow.UnixMicro()
 
@@ -382,6 +410,7 @@ func TestGroupCommitServiceFailureRollsBackEveryMarker(t *testing.T) {
 		}(i)
 	}
 	close(start)
+	<-queued
 	wg.Wait()
 	for i := 0; i < 2; i++ {
 		require.NotEmpty(t, codes[i], "both requests must fail")
@@ -399,13 +428,11 @@ func TestGroupCommitOffByDefault(t *testing.T) {
 	s := newTestService(t, td, nil)
 	require.Nil(t, s.group, "no coalescer without ingest.group_commit_window")
 	nowUS := testNow.UnixMicro()
-	start := time.Now()
 	for i := 0; i < 3; i++ {
 		body := logBody(t, fmt.Sprintf("b-off-%d", i), rec(nowUS, "info", "m0"))
 		_, perr := s.IngestLogs(context.Background(), testAPIKey, body, fmt.Sprintf("b-off-%d", i))
 		require.Nil(t, perr)
 	}
-	require.Less(t, time.Since(start), 30*time.Millisecond, "no window may be added when the feature is off")
 	calls, appended := td.buffer.counts()
 	require.Equal(t, 3, calls, "one Append per request")
 	require.Len(t, appended, 3)

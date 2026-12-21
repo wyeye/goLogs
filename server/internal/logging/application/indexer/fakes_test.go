@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"runtime"
 	"sort"
 	"sync"
 	"testing"
@@ -567,7 +568,7 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 		if cond() {
 			return
 		}
-		time.Sleep(2 * time.Millisecond)
+		runtime.Gosched()
 	}
 	t.Fatalf("timed out waiting for %s", what)
 }
